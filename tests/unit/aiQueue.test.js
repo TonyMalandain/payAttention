@@ -1200,6 +1200,87 @@ describe('AiQueue', () => {
             assert.deepEqual(ns(q), [1, 2, 1], 'A granted on E2');
         });
 
+        /** A and C fail (bad-reply), B answers: both due. Items A, C, B. */
+        const bothDue = (q = makeQueue()) => {
+            q.items = [A, C, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1], "A's early re-ask is open");
+            return q;
+        };
+
+        test("a rate-limit pause holds C's early re-ask until the pause ends", () => {
+            const q = bothDue();
+            q.client.answer(failed('rate-limited', { retryAfterS: 30 }));
+            q.run(T0 + S, T0 + 30 * S - S);
+            assert.equal(q.client.asks.length, 4, 'nothing during the pause');
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1, 3]);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S, 'C at the end of the pause, before its own 1 min retry');
+        });
+
+        test('an auth pause holds every ask for 30 min, early re-asks included', () => {
+            const q = bothDue();
+            q.client.answer(failed('auth'));
+            q.run(T0 + S, T0 + 30 * MIN - S);
+            assert.equal(q.client.asks.length, 4, 'nothing during the pause');
+            q.now = T0 + 30 * MIN;
+            q.pump();
+            assert.equal(q.client.asks.length, 5);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * MIN);
+        });
+
+        test('the budget refuses a due key: engine down, unavailable, and asked when the budget frees', () => {
+            const q = makeQueue();
+            const done = Array.from({ length: 118 }, (_, i) => item(100 + i, T0 + 5 * HOUR + i * MIN));
+            q.items = done;
+            q.queue.setEngine(E1);
+            for (let i = 0; i < 118; i++) {
+                q.pump();
+                q.client.answer(VERDICT);
+            }
+            q.items = [A, B, ...done];
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.equal(q.state.status, 'ok');
+            q.pump();
+            assert.equal(q.client.asks.length, 120, 'A is due, but the hour is spent');
+            assert.equal(q.state.engineDown, true);
+            assert.equal(q.state.status, 'unavailable');
+            q.run(T0 + S, T0 + HOUR - S);
+            assert.equal(q.client.asks.length, 120);
+            q.now = T0 + HOUR;
+            q.pump();
+            assert.equal(q.client.asks.length, 121);
+            assert.equal(q.client.asks.at(-1).invite.n, 1);
+            assert.equal(q.client.asks.at(-1).at, T0 + HOUR);
+        });
+
+        test('a meeting held by its own retry from before an outage is asked right after the first verdict', () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            // The engine was fine at send: this failure counts against A (1 min retry).
+            q.client.answer(failed('network'));
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], 'the probe at the end of the pause is B; A is held by its retry');
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1]);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S, 'A at once, not at its 1 min retry');
+        });
+
         test('a failed meeting waits for its retry while no verdict has come', () => {
             const q = makeQueue();
             q.items = [A];
