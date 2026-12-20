@@ -107,6 +107,30 @@ describe('readChatResponse', () => {
             assert.deepEqual(readChatResponse(ok200(body), BOTH), failed('bad-reply'), body);
     });
 
+    describe('a reply cut off by the token cap (finish_reason length)', () => {
+        const ended = (content, finishReason) => ok200(JSON.stringify({
+            choices: [{ message: { role: 'assistant', content }, finish_reason: finishReason }],
+        }));
+
+        test('empty content cut off is out-of-tokens', () => {
+            assert.deepEqual(readChatResponse(ended('', 'length'), BOTH), failed('out-of-tokens'));
+        });
+
+        test('a JSON object cut off half way is out-of-tokens', () => {
+            assert.deepEqual(readChatResponse(ended('{"verdict":"must","rea', 'length'), BOTH), failed('out-of-tokens'));
+        });
+
+        test('a readable verdict is a verdict, whatever the finish reason', () => {
+            assert.deepEqual(readChatResponse(ended('{"verdict":"ignore","reason":"r"}', 'length'), BOTH),
+                { kind: 'verdict', verdict: 'ignore', reason: 'r' });
+        });
+
+        test('empty content with another finish reason, or none, is bad-reply', () => {
+            for (const reason of ['stop', 'LENGTH', undefined, null, 7])
+                assert.deepEqual(readChatResponse(ended('', reason), BOTH), failed('bad-reply'), String(reason));
+        });
+    });
+
     test('content that is an object, not text, is bad-reply', () => {
         assert.deepEqual(readChatResponse(ok200(envelope({ verdict: 'must', reason: 'r' })), BOTH), failed('bad-reply'));
     });

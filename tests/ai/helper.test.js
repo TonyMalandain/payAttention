@@ -305,6 +305,10 @@ describe('AI helper failures, through the real Soup stack', { skip: SKIP }, () =
         assert.deepEqual(await judgeWith({ status: 200, body: big }), failed('bad-reply'));
     });
 
+    test('a reply cut off by the token cap before any answer is out-of-tokens', async () => {
+        assert.deepEqual(await judgeWith({ status: 200, body: chatEnvelope('', 'length') }), failed('out-of-tokens'));
+    });
+
     test('after a body over 1 MiB the connection is closed, not left half read', async () => {
         const big = JSON.stringify({ pad: 'x'.repeat(4 * 1024 * 1024) });
         assert.deepEqual(await judgeWith({ status: 200, body: big }), failed('bad-reply'));

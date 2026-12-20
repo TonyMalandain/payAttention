@@ -92,10 +92,10 @@ function readBody(body) {
     } catch {
         return { kind: 'failed', code: 'bad-reply' };
     }
-    const content = Array.isArray(obj?.choices) ? obj.choices[0]?.message?.content : undefined;
-    const reply = parseReply(content);
+    const choice = Array.isArray(obj?.choices) ? obj.choices[0] : undefined;
+    const reply = parseReply(choice?.message?.content);
     if (reply === null)
-        return { kind: 'failed', code: 'bad-reply' };
+        return { kind: 'failed', code: choice?.finish_reason === 'length' ? 'out-of-tokens' : 'bad-reply' };
     return { kind: 'verdict', verdict: reply.verdict, reason: reply.reason };
 }
 
@@ -127,7 +127,9 @@ function failureForStatus(status, retryAfter) {
 }
 
 /**
- * What one HTTP response means. Never throws. Reads only choices[0].message.content.
+ * What one HTTP response means. Never throws. Reads only choices[0].message.content and
+ * choices[0].finish_reason: no verdict in the content is out-of-tokens when the reply was cut off
+ * ('length'), and bad-reply otherwise.
  * A refusal of an optional field is checked before the status mapping: a 400 naming response_format
  * while it was sent drops the format first; otherwise a 400 or 422 containing "reasoning" or "think"
  * (any case) while the hint was sent drops the hint (interfaces.md §6.7).
