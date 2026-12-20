@@ -365,6 +365,17 @@ describe('verdicts: aiProgress', () => {
         assert.deepEqual(h.verdicts.aiProgress(t), { pending: 0, byRules: 2 });
     });
 
+    test("13. a bad reply, then another meeting's verdict: the failed one is pending again", () => {
+        const h = withTwo();
+        h.verdicts.aiProgress(t);
+        h.aiTick(t);
+        h.client.answer(failed('bad-reply'));
+        assert.deepEqual(h.verdicts.aiProgress(t), { pending: 1, byRules: 1 });
+        h.aiTick(t + 1000);
+        h.client.answer(verdict('ignore', 'optional sync'));
+        assert.deepEqual(h.verdicts.aiProgress(t + 1000), { pending: 1, byRules: 0 });
+    });
+
     test('13. after destroy: nothing', () => {
         const h = withTwo();
         h.verdicts.destroy();

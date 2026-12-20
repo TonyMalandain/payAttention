@@ -116,7 +116,8 @@ describe('aiQueue: pure helpers', () => {
     });
 
     describe('6b. aiProgressOf', () => {
-        const state = over => Object.freeze({ status: 'ok', answers: {}, failedKeys: new Set(), engineDown: false, ...over });
+        const state = over => Object.freeze({ status: 'ok', answers: {}, failedKeys: new Set(), earlyReaskKeys: new Set(),
+            engineDown: false, ...over });
         const three = [waiting('k1'), waiting('k2'), waiting('k3')];
         const cases = [
             ['no aiAsk anywhere', state(), [judged({ key: 'k1' }), judged({ key: 'k2' })], { pending: 0, byRules: 0 }],
@@ -127,6 +128,10 @@ describe('aiQueue: pure helpers', () => {
                 [waiting('k1', T0 - CUTOFF - 1), waiting('k2')], { pending: 1, byRules: 0 }],
             ['a failed meeting past the cutoff is not counted', state({ failedKeys: new Set(['k1']) }),
                 [waiting('k1', T0 - CUTOFF - 1), waiting('k2')], { pending: 1, byRules: 0 }],
+            ['a failed key due an early re-ask is pending', state({ failedKeys: new Set(['k1', 'k2']), earlyReaskKeys: new Set(['k2']) }),
+                three, { pending: 2, byRules: 1 }],
+            ['engine down wins over a due key', state({ engineDown: true, failedKeys: new Set(['k2']), earlyReaskKeys: new Set(['k2']) }),
+                three, { pending: 0, byRules: 3 }],
         ];
 
         for (const [name, ai, list, expected] of cases) {
@@ -137,6 +142,12 @@ describe('aiQueue: pure helpers', () => {
 
         test('the result is frozen', () => {
             assert.ok(Object.isFrozen(aiProgressOf(state(), three, CUTOFF, T0)));
+        });
+
+        test('a cost D-054 accepts: status ok while byRules > 0 (a spent key waits after a later verdict)', () => {
+            const ai = state({ failedKeys: new Set(['k1']) });
+            assert.deepEqual(aiProgressOf(ai, three, CUTOFF, T0), { pending: 2, byRules: 1 });
+            assert.equal(aiStatusOf({ hasEngine: true, engineDown: false, latestAskFailed: false }, three, CUTOFF, T0), 'ok');
         });
 
         test('with an engine and engineDown, every waiting meeting is byRules and the status is unavailable', () => {
@@ -153,7 +164,8 @@ describe('aiQueue: pure helpers', () => {
     describe('7. withholdAnswers', () => {
         const entry = fp => ({ fp, verdict: 'ignore', reason: 'r', at: T0 });
         const answers = Object.freeze({ k1: entry('old1'), k2: entry('cur2'), k3: entry('old3') });
-        const state = over => Object.freeze({ status: 'ok', answers, failedKeys: new Set(), engineDown: false, ...over });
+        const state = over => Object.freeze({ status: 'ok', answers, failedKeys: new Set(), earlyReaskKeys: new Set(),
+            engineDown: false, ...over });
         // k1 and k3 have stale entries (aiAsk), k2 a current one (no aiAsk), k4 no entry (aiAsk).
         const list = [waiting('k1'), judged({ key: 'k2' }), waiting('k3'), waiting('k4')];
 
@@ -174,7 +186,14 @@ describe('aiQueue: pure helpers', () => {
         });
 
         test("the 'off' initial state withholds nothing", () => {
-            assert.equal(withholdAnswers(list, Object.freeze({ status: 'off', answers, failedKeys: new Set(), engineDown: false })), null);
+            assert.equal(withholdAnswers(list, Object.freeze({ status: 'off', answers, failedKeys: new Set(), earlyReaskKeys: new Set(),
+                engineDown: false })), null);
+        });
+
+        test('a due key is withheld exactly as a failed key (earlyReaskKeys changes nothing)', () => {
+            const failedOnly = withholdAnswers(list, state({ failedKeys: new Set(['k1']) }));
+            assert.deepEqual(withholdAnswers(list, state({ failedKeys: new Set(['k1']), earlyReaskKeys: new Set(['k1']) })), failedOnly);
+            assert.equal(withholdAnswers(list, state({ earlyReaskKeys: new Set(['k1', 'k3']) })), null);
         });
     });
 });
@@ -238,6 +257,7 @@ function makeQueue({ answers = emptyAiAnswers(), now = T0, cutoff = CUTOFF } = {
     return q;
 }
 
+const makeQueueOutside = makeQueue;
 const gapsOf = asks => asks.slice(1).map((a, i) => (a.at - asks[i].at) / S);
 
 let errors;
@@ -268,6 +288,13 @@ describe('AiQueue', () => {
         q.queue.setEngine(null);
         assert.equal(q.states.length, 0);
         assert.equal(q.clients.length, 0);
+    });
+
+    test('1. the initial state carries an empty, frozen-in earlyReaskKeys', () => {
+        const q = makeQueue();
+        assert.ok(q.state.earlyReaskKeys instanceof Set);
+        assert.equal(q.state.earlyReaskKeys.size, 0);
+        assert.ok(Object.isFrozen(q.state));
     });
 
     test('2. engines: one client per engine; null destroys it and publishes off', () => {
@@ -1028,6 +1055,47 @@ describe('AiQueue', () => {
         const B = item(2, T0 + 3 * HOUR);
         const D = item(4, T0 + 4 * HOUR);
         const ns = q => q.client.asks.map(a => a.invite.n);
+        // Every published state of every queue made here: earlyReaskKeys ⊆ failedKeys.
+        let queues = [];
+        const makeQueue = (...args) => {
+            const q = makeQueueOutside(...args);
+            queues.push(q);
+            return q;
+        };
+        afterEach(() => {
+            for (const q of queues) {
+                for (const [i, st] of q.states.entries())
+                    assert.ok([...st.earlyReaskKeys].every(k => st.failedKeys.has(k)), `state ${i}: earlyReaskKeys ⊆ failedKeys`);
+            }
+            queues = [];
+        });
+
+        test('the published earlyReaskKeys: the due keys, the same Set until its contents change', () => {
+            const q = makeQueue();
+            q.items = [A, C, B];
+            q.queue.setEngine(E1);
+            const empty = q.state.earlyReaskKeys;
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.earlyReaskKeys, empty, 'failures alone grant nothing');
+            q.pump();
+            q.client.answer(VERDICT);
+            const granted = q.state.earlyReaskKeys;
+            assert.deepEqual([...granted].sort(), [A.key, C.key].sort());
+            assert.ok(Object.isFrozen(q.state));
+            q.pump();
+            assert.equal(q.state.earlyReaskKeys, granted, 'sending changes nothing');
+            q.client.answer(failed('bad-reply'));
+            assert.deepEqual([...q.state.earlyReaskKeys], [C.key], "A's own failure spent it");
+            assert.deepEqual([...granted].sort(), [A.key, C.key].sort(), 'a published Set is never mutated');
+            const afterSpend = q.state.earlyReaskKeys;
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.equal(q.state.earlyReaskKeys.size, 0, "C's own verdict removes it");
+            assert.notEqual(q.state.earlyReaskKeys, afterSpend);
+        });
 
         test("A's bad reply, then B's verdict: the next pump, at the same second, asks A", () => {
             const q = makeQueue();
