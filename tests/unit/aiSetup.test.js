@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
     AI_WARNING, VERDICT_SOURCES, PROBE_ID, PROBE_WATCHDOG_EXTRA_MS, KEY_SAVE_FAILED, KEY_REMOVE_FAILED, FAILURE_TEXT,
-    NOT_TESTED, TESTING,
+    NOT_TESTED, TESTING, MODEL_HELP,
     describeMode, describeEndpoint, describeKey, checkKey, probeInput, probeResultFromLines, probeResultWhenStopped,
 } from '../../extension/core/aiSetup.js';
 import { DEFAULT_SETTINGS } from '../../extension/core/defaults.js';
@@ -35,13 +35,21 @@ const INTERNET = 'On the internet: the invite leaves your computer.';
 const PASTE_FIRST = 'Paste a key first. To remove the saved key, use Remove.';
 const UNUSABLE_KEY = 'This key cannot be used: it must be 1 to 4096 plain ASCII characters with no spaces.';
 
-const YES = { ok: true, text: 'Yes: the engine answered.' };
+const YES = { ok: true, text: 'Yes: the engine answered, using model fake-model.' };
 const HELPER_BROKEN = { ok: false, text: 'No: the AI helper did not run correctly. Reinstall payAttention.' };
 
 const hello = formatAiHelperMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION }).trimEnd();
-const verdict = id => formatAiHelperMessage({ type: 'verdict', id, verdict: 'must', reason: 'fake', model: 'fake-model' })
+const verdict = (id, model = 'fake-model') => formatAiHelperMessage({ type: 'verdict', id, verdict: 'must', reason: 'fake', model })
     .trimEnd();
 const failed = (code, extra = {}) => formatAiHelperMessage({ type: 'failed', id: PROBE_ID, code, ...extra }).trimEnd();
+
+describe('MODEL_HELP', () => {
+    test("is the PRD's help text for the Model field, verbatim", () => {
+        assert.equal(MODEL_HELP, 'Leave empty to use the first model your engine lists, which is the loaded one on an engine '
+            + 'that runs one model. Enter a model to choose one yourself.');
+        assert.ok(fs.readFileSync(PRD, 'utf8').includes('"' + MODEL_HELP + '"'));
+    });
+});
 
 describe('AI_WARNING', () => {
     test('is the spec\'s warning, verbatim', () => {
@@ -223,10 +231,17 @@ describe('probeResultFromLines', () => {
         assert.equal(probeResultFromLines([hello]), null);
     });
 
-    test('a verdict for the probe is Yes', () => {
+    test('a verdict for the probe is Yes, naming the model the engine used', () => {
         const r = probeResultFromLines([hello, verdict(PROBE_ID)]);
         assert.deepEqual({ ...r }, YES);
         assert.ok(Object.isFrozen(r));
+        assert.deepEqual({ ...probeResultFromLines([hello, verdict(PROBE_ID, 'gpt-oss-20b')]) },
+            { ok: true, text: 'Yes: the engine answered, using model gpt-oss-20b.' });
+    });
+
+    test('a model name holding an invisible mark is shown without it', () => {
+        assert.deepEqual({ ...probeResultFromLines([hello, verdict(PROBE_ID, 'gpt\u202Eoss\u200B-20b')]) },
+            { ok: true, text: 'Yes: the engine answered, using model gptoss-20b.' });
     });
 
     for (const code of AI_FAILURE_CODES) {

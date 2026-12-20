@@ -11,11 +11,11 @@ import net from 'node:net';
 import path from 'node:path';
 import { createPrefsSession, missingPrefsPrograms } from './prefsSession.js';
 import { throwawayKey } from './session.js';
-import { startFakeEngine } from './fakeEngine.js';
+import { startFakeEngine, chatEnvelope, modelsEnvelope } from './fakeEngine.js';
 import { killOnPrivateBus } from '../helper/isolatedEds.js';
 import { normalizeDomains, parseList } from '../../extension/core/display.js';
 import {
-    AI_WARNING, VERDICT_SOURCES, FAILURE_TEXT, NOT_TESTED, TESTING, describeEndpoint, describeKey, describeMode,
+    AI_WARNING, VERDICT_SOURCES, FAILURE_TEXT, NOT_TESTED, TESTING, MODEL_HELP, describeEndpoint, describeKey, describeMode,
 } from '../../extension/core/aiSetup.js';
 import { INVITE_FIELDS } from '../../extension/core/aiProtocol.js';
 import { PROBE_INVITE } from '../../extension/core/aiPrompt.js';
@@ -98,6 +98,10 @@ describe('the Verdicts page', { skip: SKIP }, () => {
         assert.equal(seen.selected, 0);
         assert.equal(seen.modeSubtitle, describeMode({ verdictSource: 'rules' }));
         assert.equal(seen.testResult, NOT_TESTED);
+        // Its text can hold a model name from the engine: plain text, never markup.
+        assert.equal(seen.testResultMarkup, false);
+        assert.deepEqual(seen.modelHelp,
+            { title: MODEL_HELP, titleLines: 0, useMarkup: false, afterModel: 'payattention-ai-model-help' });
         assert.deepEqual(seen.titles, {
             'payattention-ai-endpoint': 'Address',
             'payattention-ai-model': 'Model',
@@ -306,7 +310,7 @@ describe('Test connection', { skip: SKIP }, () => {
         await session?.stop();
     });
 
-    test('probe: No on a refused key, Yes, Yes with the saved key, No on a closed port, No without a model', async () => {
+    test('probe: No on a refused key, Yes, Yes with the saved key, No on a closed port', async () => {
         const K = throwawayKey();
         const closed = `http://127.0.0.1:${await closedPort()}/v1`;
         E.queue({ status: 401, body: '{}' });
@@ -314,14 +318,13 @@ describe('Test connection', { skip: SKIP }, () => {
         const seen = merged(r.steps);
 
         assert.deepEqual(seen.refusedKey, { during: { text: TESTING, sensitive: false }, ...answered(FAILURE_TEXT.auth, false) });
-        assert.deepEqual(seen.yes, { during: { text: TESTING, sensitive: false }, ...answered('Yes: the engine answered.', true) });
-        assert.equal(seen.yesWithKey.text, 'Yes: the engine answered.');
+        assert.deepEqual(seen.yes, { during: { text: TESTING, sensitive: false },
+            ...answered('Yes: the engine answered, using model test-model.', true) });
+        assert.equal(seen.yesWithKey.text, 'Yes: the engine answered, using model test-model.');
         assert.equal(seen.closed.text, FAILURE_TEXT.network);
-        assert.equal(seen.noModel.text, 'No: enter a model name first.');
-        assert.equal(seen.noModel.children, 0);
         assert.equal(seen.childrenAtEnd, 0);
 
-        assert.equal(E.requests.length, 3, 'no request for the closed port or the missing model');
+        assert.equal(E.requests.length, 3, 'no request for the closed port');
         for (const request of E.requests) {
             assert.equal(request.method, 'POST');
             assert.equal(request.path, '/v1/chat/completions');
@@ -332,6 +335,38 @@ describe('Test connection', { skip: SKIP }, () => {
         assert.equal(E.requests[2].headers.authorization, 'Bearer ' + K, 'the key prefs writes is the key the helper reads');
         assert.equal(r.output.includes(K), false);
     });
+
+    test('an empty Model field: Test connection names the first listed model, asks for one when none is listed, '
+        + 'and says when the model ran out of room', async () => {
+        const before = E.requests.length;
+        E.queue(
+            { status: 200, body: modelsEnvelope(['first-model', 'second-model']) },
+            { status: 200, body: chatEnvelope('{"verdict":"must","reason":"fake engine"}') },
+            { status: 200, body: '{"object":"list","data":[]}' },
+            { status: 200, body: modelsEnvelope(['first-model']) },
+            { status: 200, body: chatEnvelope('', 'length') },
+        );
+        const seen = merged((await drive(session, 'probe-empty-model', [E.endpoint])).steps);
+        assert.deepEqual(seen.emptyModel, { stored: '', testSensitive: true });
+        assert.deepEqual(seen.listed, { during: { text: TESTING, sensitive: false },
+            ...answered('Yes: the engine answered, using model first-model.', true) });
+        assert.deepEqual(seen.noneListed, { during: { text: TESTING, sensitive: false },
+            ...answered(FAILURE_TEXT['no-model'], false) });
+        assert.equal(seen.cutOff.text, FAILURE_TEXT['out-of-tokens']);
+        assert.deepEqual(E.requests.slice(before).map(r => `${r.method} ${r.path}`), [
+            'GET /v1/models', 'POST /v1/chat/completions', 'GET /v1/models', 'GET /v1/models', 'POST /v1/chat/completions',
+        ]);
+        assert.equal(JSON.parse(E.requests[before + 1].body).model, 'first-model');
+    });
+
+    test('model-change: a model set outside the window replaces the row text, its red, and the test result (PG-9)',
+        async () => {
+            const seen = merged((await drive(session, 'model-change', [E.endpoint])).steps);
+            assert.deepEqual(seen.outsideModel, {
+                tested: 'Yes: the engine answered, using model test-model.', typedRed: true,
+                text: 'other', red: false, result: NOT_TESTED, testSensitive: true,
+            });
+        });
 
     test('broken-helper: without ai/ the answer says to reinstall', async () => {
         const noHelper = path.join(session.home, 'no-helper');

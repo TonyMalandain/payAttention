@@ -4,12 +4,14 @@
 // What the Verdicts settings tell the owner about AI mode: the warning, where an
 // address sends the invite, what a key status or a key means, and what a Test
 // connection run means (interfaces.md §6.9). Every text is a constant: no address,
-// model, key or engine reply is ever put into one.
+// key or engine reply is ever put into one. The one exception is the Test connection
+// yes, which names the model the engine used, passed through cleanText and shown as
+// plain text, never markup (it is text from the engine).
 import {
     aiEngine, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, isSendableKey,
 } from './aiEngine.js';
 import {
-    AI_PROTOCOL_VERSION, AI_FAILURE_CODES, formatAiShellMessage, parseAiHelperLine,
+    AI_PROTOCOL_VERSION, AI_FAILURE_CODES, formatAiShellMessage, parseAiHelperLine, cleanText,
 } from './aiProtocol.js';
 
 /** The spec's warning, verbatim (PRD addendum 2026-09-27, D-020, D-030). */
@@ -31,6 +33,9 @@ export const PROBE_WATCHDOG_EXTRA_MS = 10000;
 export const KEY_SAVE_FAILED = 'Could not save the key: the keyring refused it or could not be reached.';
 /** Shown when the keyring refused or could not be reached while removing a key. */
 export const KEY_REMOVE_FAILED = 'Could not remove the key: the keyring refused or could not be reached.';
+
+/** The help row under the Model field (PRD, Addendum 2026-12-20, part A). */
+export const MODEL_HELP = 'Leave empty to use the first model your engine lists, which is the loaded one on an engine that runs one model. Enter a model to choose one yourself.';
 
 /** The Test connection result before any run, and again after the settings it tested change. */
 export const NOT_TESTED = 'Not tested yet.';
@@ -60,7 +65,6 @@ export const FAILURE_TEXT = Object.freeze({
 
 const result = (ok, text) => Object.freeze({ ok, text });
 
-const YES = result(true, 'Yes: the engine answered.');
 const HELPER_BROKEN = result(false, 'No: the AI helper did not run correctly. Reinstall payAttention.');
 const NO_ADDRESS = result(false, 'No: enter a usable address first.');
 const UNUSABLE_MODEL = result(false, 'No: this model name cannot be used. Enter another one, or leave the field empty.');
@@ -220,7 +224,7 @@ export function probeResultFromLines(lines) {
     if (!second.ok || second.message.id !== PROBE_ID)
         return HELPER_BROKEN;
     if (second.message.type === 'verdict')
-        return YES;
+        return result(true, `Yes: the engine answered, using model ${cleanText(second.message.model)}.`);
     if (second.message.type === 'failed')
         return FAILURE_RESULTS[second.message.code];
     return HELPER_BROKEN;
