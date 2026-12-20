@@ -741,3 +741,19 @@ Append only. Newest at the bottom.
 - **Fact:** Microsoft 365 calendars reach the desktop through Online Accounts only when evolution-ews is installed. The README should say so (PG-21).
 - **Source:** architect report, with public forum and university guides.
 - **Touches:** README (via PG-21)
+
+## 2026-12-20 — AI mode follows model swaps and clears its own warning (PG-22, PG-23)
+- **Kind:** decision
+- **Profiles:** Calendar owner, Installer
+- **Fact:** An empty Model field now means "the engine's only model" (D-052). Every ask handles models that think before answering (D-053). The "AI unavailable" line follows the latest ask, and one verdict clears it (D-054, replacing D-031). These add R-23 and R-24, PRD addendum 2026-12-20, and tickets PG-22 and PG-23. PG-9's Model-field item is folded into PG-22.
+- **Why:** owner: "I change my local model all the time. I don't want to have to remember it." And: "reset the status as soon as an appointment comes back successfully reviewed by AI."
+- **Source:** owner, 2026-12-20, with facts the owner verified on their running engine. "Exactly one model, never a guess", "no re-ask on a swap", the 2,000 ceiling and "one early re-ask per meeting" are the product manager's choices.
+- **Touches:** decisions.md, solution.md R-19/R-23/R-24, PRD, BACKLOG.md
+
+## 2026-12-20 — D-052 amended: an empty Model field uses the first model listed
+- **Kind:** decision
+- **Profiles:** Installer, Calendar owner
+- **Fact:** With the Model field empty, payAttention uses the first model the engine lists, even when it lists several. "Test connection" names the model picked. Only no model listed, or no list, is a setup problem. This replaces the "exactly one model, never a guess" rule in the entry above.
+- **Why:** the owner's words were "use the default model available" and "use the first listed model".
+- **Source:** owner, relayed by the coordinator, 2026-12-20.
+- **Touches:** decisions.md D-052, solution.md R-23, PRD addendum part A, BACKLOG PG-22

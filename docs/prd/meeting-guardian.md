@@ -250,3 +250,89 @@ This replaces the "AI second opinion" addendum of 2026-09-26. The owner chose a 
 - the owner checks it on their real calendar.
 
 **Open questions:** none on the product side. The design (which process talks to Google, how often estimates are refreshed, where the addresses are stored) is the architect's, and the owner approves it before work starts.
+
+## Addendum 2026-12-20 — AI mode across model swaps and engine restarts (R-23, R-24, R-18, R-19, D-052, D-053, D-054)
+
+This refines the AI mode addendum of 2026-09-27. Each part ships as its own pull request: part A is PG-22 and part B is PG-23. Neither depends on the other.
+
+**Problem:** from `problem.md`: warnings arrive all day "and they have learned to ignore all of them". On 2026-12-20, AI mode failed the owner twice. Their local engine had a new model loaded. That model thinks before answering, so half its replies were cut off and read as bad replies. When the engine came back, the menu went on saying "AI unavailable — using rules" for up to 30 minutes while the engine was answering. The owner, about the first: "I change my local model all the time. I don't want to have to remember it." About the second: "It should auto-detect when the AI becomes available and fix its UI."
+
+### Part A — The model can change without touching payAttention (PG-22; R-23, D-052, D-053)
+
+**What changes:**
+- **Settings, AI engine, Model field:**
+  - It can be left empty. Its help text says so in plain words: "Leave empty to use the first model your engine lists, which is the loaded one on an engine that runs one model. Enter a model to choose one yourself."
+  - With an empty field, payAttention uses the first model the engine lists. With several listed, it is still the first one. When the engine lists no model, or the list cannot be fetched, AI mode reports a setup problem: nothing is sent, the menu says "AI unavailable — using rules", and the rules decide.
+  - A model the owner types always wins, as today.
+  - The field follows a change made outside the Settings window, like the Address field does. This is folded in from PG-9.
+- **"Test connection"** works with an empty field. On success, it says yes and names the model picked, also when the engine lists several. With no model listed, or no list, it says no and asks for a model. With a reply cut off before any answer, it says no and says the model ran out of room before answering.
+- **After the owner swaps the engine's model:** the next meetings asked get AI verdicts with no change in payAttention. A swap never starts the 30-minute pause kept for a bad setup. Meetings that already have an AI answer are not asked again because of the swap (D-052).
+- **Every ask works with a model that thinks before answering (D-053):**
+  - The ask tells the engine to keep its thinking short.
+  - The longest answer allowed is 2,000 tokens instead of 400. A model that does not think stops after its short reply, so this costs nothing extra for it.
+  - If an engine refuses the "keep it short" hint, the same ask is sent once more without it.
+- **A reply cut off before any answer** is its own failure in the log, worded as "model ran out of tokens". It is no longer a generic "bad reply". For everything else (the rules decide that meeting; when it is asked again), it is handled like any reply that cannot be read.
+- **The terminal preview** (R-20) behaves the same way, because it uses the same engine settings and the same ask.
+- **The README** says that the model can be left empty for a local engine with one model loaded, and must be entered for a cloud service.
+
+**Who it lands on:**
+- **Installer:** helps. Nothing to retype after a swap.
+- **Calendar owner:** helps. AI verdicts keep coming with thinking models.
+- **Cost, with a cloud engine:** with an empty field, the first model the service lists is used, which the owner did not pick; "Test connection" shows it (D-052). A thinking model may be billed up to five times the answer tokens per ask in the worst case. That cost was accepted in D-053.
+
+**Already exists?** Refines R-19 (connect the engine) and the ask itself from the 2026-09-27 addendum. Adds R-23.
+
+**Out of scope:**
+- Choosing among several listed models by any rule other than "first listed".
+- A list of the engine's models to choose from in Settings.
+- Showing in the menu which model judged a meeting.
+- Asking meetings again when the engine's model changes.
+- Changing the time limit per ask.
+
+**Done when:**
+- With an empty Model field and a local engine that offers one model, meetings get "AI:" verdicts, and "Test connection" names the model.
+- With an empty field and an engine that lists several models, the first one listed is used, and "Test connection" names it.
+- With an empty field and an engine that lists no model, or whose list cannot be fetched, nothing is sent for any meeting. The rules decide, the menu says "AI unavailable — using rules", and "Test connection" asks for a model.
+- After a swap of the engine's model, the next meeting asked gets an AI verdict with no change in Settings, and no 30-minute pause starts.
+- A reply cut off before any answer shows as "model ran out of tokens" in the log and in "Test connection".
+- An engine that refuses the hint still gives verdicts.
+- A model that does not think gives the same verdicts as before.
+- Tests against a fake engine prove each of the above. The owner checks it on their own engine, with a model that thinks, and the Model field emptied once.
+
+**Open questions:** none for product.
+
+### Part B — "AI unavailable" clears itself when the engine answers (PG-23; R-24, D-054)
+
+**What changes:**
+- **The menu line "AI unavailable — using rules"** shows while the engine's most recent ask failed, for any reason, or no ask can be made, and at least one upcoming meeting is waiting for an AI answer. It is gone at the next menu refresh after any meeting gets an AI verdict. This replaces D-031's rule, which kept the line on while any meeting waited for its own retry.
+- **Meetings that failed are asked again as soon as the engine answers.** When the engine gives a verdict, every upcoming meeting that is waiting after a failed ask is asked next, soonest first, one at a time. It does not wait for its own retry (1 to 30 minutes).
+  - Each meeting gets this early re-ask once.
+  - A meeting that fails again while the engine is answering others waits for its own retry, as today, until it gets its own verdict.
+  - The pauses for a bad key and for a rate limit still apply, and so do the hourly and daily limits.
+- **No new check of the engine.** The answers to real asks are the only signal. The AI helper stays the only part that talks to the engine, and an alert never waits for the AI (D-019).
+- **Kept from D-031:** an engine that could not be reached and comes back gets AI answers flowing within 5 minutes. Outage attempts do not use up the request budget. D-054 extends this in two ways:
+  - **"The engine replied, but we could not read it"** (a bad reply, or a model that ran out of tokens): once the engine answers any meeting, the meetings that failed this way are asked next. They are not left waiting up to 30 minutes.
+  - **The status line:** the line clears at the first AI verdict, not when the last failed meeting has been asked again.
+
+**Who it lands on:**
+- **Calendar owner:** helps. The warning means "the engine is not answering right now", so it can be trusted again. A meeting decided by the rules still shows its rule reason without "AI:".
+
+**Already exists?** Refines R-18 ("the menu says so") and replaces D-031 with D-054. Adds R-24.
+
+**Out of scope:**
+- A separate health check, from the desktop or from the helper.
+- A per-meeting marker beyond the existing "AI:" prefix.
+- Changing the backoff times, the pauses or the request limits.
+
+**Done when:**
+- Tests prove the following:
+  - with the engine failing every ask, the line shows;
+  - the first AI verdict hides it at the next refresh;
+  - after one verdict, a meeting that failed earlier with an unreadable reply is asked next, not after its retry;
+  - a meeting that fails again while others are answered goes back to its own retry, and gets no second early re-ask;
+  - the line never shows when no upcoming meeting is waiting;
+  - the D-031 5-minute recovery for an engine that could not be reached still holds;
+  - no alert waits on any of this.
+- The owner replays the 2026-12-20 case. Start payAttention with the engine stopped. Start the engine, with a model whose first reply is unreadable. The line clears at the first verdict, and the other meetings show "AI:" within a few minutes, without waiting 30.
+
+**Open questions:** none for product.

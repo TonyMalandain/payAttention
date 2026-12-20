@@ -177,6 +177,60 @@ Architecture: `docs/architecture/` (ADR-0001…0006).
 
 - **PG-21 — README: Microsoft 365 calendars need `evolution-ews` (S, software engineer).** Microsoft 365 calendars reach GNOME through Online Accounts only when that package is installed. Done when the README install section says so in one line.
 
+## Now — AI mode follow-ups from the owner (PG-22, PG-23)
+
+Spec: `docs/prd/meeting-guardian.md`, "Addendum 2026-12-20 — AI mode across model swaps and engine restarts". One pull request each. There is no hard order between them. Whichever lands second fits the other: PG-22's new "ran out of tokens" failure counts as "the engine replied" under PG-23's rule. The product manager recommends PG-22 first, because it removes the cause on the owner's machine.
+
+- **PG-22 — Swapping the local model needs nothing in payAttention (size set by the senior engineer).** R-23, refines R-19; D-052, D-053; PRD part A.
+  - **What changes for the owner:**
+    - the Model field can be left empty: payAttention then uses the first model the engine lists (`GET /v1/models`), and "Test connection" names the one picked; no model listed, or no list, is a setup problem, shown as such;
+    - "Test connection" works with an empty field and names the model;
+    - every ask works with models that think before answering;
+    - a reply cut off before any answer is logged as "model ran out of tokens", not as a bad reply.
+  - **Who it is for:** Installer, Calendar owner.
+  - **Why, with facts verified on the owner's system on 2026-12-20:**
+    - Settings say one model, and the engine serves another, a thinking model. This local server ignores the model name in the request; Ollama, LM Studio and cloud services do not.
+    - These local servers all list their loaded model(s) when asked for their models list (`GET /v1/models`).
+    - The thinking model puts its thinking in a separate field and spends 200 to 400+ answer tokens on it. The app caps answers at 400 (`MAX_TOKENS`, `extension/ai/chat.js`). Past the cap, the reply ends for length with empty content and is read as `bad-reply`.
+    - Replaying the app's exact request 5 times gave 1 of 5 and 4 of 5 answered on two invites, even at temperature 0. With `reasoning_effort: "low"`, replies used about 100 to 125 tokens, and 10 of 10 were answered with the same verdicts.
+    - Models that do not think ignore that field. A strict server may reject an unknown field with HTTP 400. The app already retries without `response_format` in that case (`readChatResponse`, 'retry-without-format').
+    - Today a blank model means "AI not set up" (`normaliseModel` in `extension/core/aiEngine.js`).
+  - **Product rules the plan must keep (D-052, D-053):**
+    - an empty field means the first model listed, whether one or several are listed; none listed, or the list cannot be fetched, means a setup problem, and nothing is sent for any meeting;
+    - a typed model always wins;
+    - a swap on the engine never needs the owner to act, and never starts the 30-minute pause kept for a bad setup;
+    - meetings already answered are not asked again because the engine swapped its model. Emptying or changing the field is a change of engine, as today;
+    - every ask carries the "keep thinking short" hint, with a retry once without it if the engine refuses it;
+    - the answer cap is 2,000 tokens;
+    - "ran out of tokens" is handled like `bad-reply` everywhere except its wording in the log and in "Test connection";
+    - the terminal preview behaves the same.
+  - **Folded in from PG-9:** the Model field follows a change of the model setting made outside the Settings window, like the Address field.
+  - **Left to engineering:** when the engine's models list is read and refreshed, how the chosen model is kept, and how a refused hint is detected.
+  - **Contract changes for the architect:** the helper gains a second request to the engine (the models list), and the ask changes (`interfaces.md` §6.7, §6.8, and the §6.5 outcome table for the new failure). The ADR-0010 note "recovery probes are real asks, not a models request" was about health checks, and still holds. The models list here is setup, not a probe. The senior engineer flags any contract change, and the architect amends `interfaces.md`.
+  - **Done when:** the PRD part A "Done when", including the README line. Then the owner empties the Model field once and checks with a thinking model loaded.
+
+- **PG-23 — "AI unavailable" clears itself when the engine answers (size set by the senior engineer).** R-24, refines R-18; D-054 (replaces D-031, keeps its 5-minute recovery); PRD part B.
+  - **What changes for the owner:**
+    - the menu line shows only while the engine's latest ask failed, or no ask can be made, with an upcoming meeting waiting. It is gone at the next refresh after any AI verdict;
+    - meetings waiting after a failed ask are asked next, as soon as the engine gives a verdict, instead of waiting out their own 1 to 30 minute retry.
+  - **Who it is for:** Calendar owner.
+  - **Why, from the owner's journal on 2026-12-20:**
+    - 14:45:23, 15:00:03 and 15:00:36: `network`, while the container was not running;
+    - 15:01:10: `bad-reply`, with the container up and the thinking model loaded.
+    - The menu then kept saying "AI unavailable — using rules". Per `interfaces.md` §6.5, `bad-reply` adds the meeting to failed keys and advances its retry, and the status is `unavailable` while any waiting meeting is in failed keys. A key leaves failed keys only on its own verdict.
+    - The D-031 bound covers only unreachable codes, and it worked as designed.
+  - **Product rules the plan must keep (D-054):**
+    - the status follows the latest ask's outcome, with at least one waiting meeting;
+    - one verdict clears it;
+    - every meeting waiting after a failure gets one early re-ask after a verdict, soonest first, one at a time;
+    - a meeting that fails again while others are answered returns to its own retry, and gets no second early re-ask until its own verdict;
+    - pauses for `auth`, `config`, `no-key` and `rate-limited`, the request budget, and the D-031 5-minute recovery are unchanged;
+    - the rules still decide every meeting without a current AI answer.
+  - **Constraints from the owner:** no new health check from the shell process. The AI helper subprocess stays the only thing that talks to the engine. Alerts never wait on the AI (D-019). The owner: "This requirement doesn't mean change the architecture of the system."
+  - **Left to engineering:** the queue mechanics (how the early re-ask is marked and spent, and what the status is computed from).
+  - **Contract changes for the architect:** the §6.5 status rule and the outcome table change, and the architect amends them.
+  - **Done when:** the PRD part B "Done when", including the owner replaying the 2026-12-20 case.
+
 ## Now — needs the owner (cannot be done unattended)
 
 - **PG-2 — First real-session check (size S).** Log out and log back in. Then:
@@ -234,7 +288,7 @@ Architecture: `docs/architecture/` (ADR-0001…0006).
 
 ## Next — small follow-ups (PG-9, size S)
 
-- The Settings Model field follows an outside change of `ai-model`.
+- ~~The Settings Model field follows an outside change of `ai-model`.~~ Folded into PG-22 (same field) on 2026-12-20.
 - Lint: a `..` in the middle of a path (`../core/../shell/store.js`) still sidesteps every pattern. The architect decides a robust rule (for example resolving paths in a custom rule).
 
 ## Housekeeping (engineering)

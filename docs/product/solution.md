@@ -149,7 +149,7 @@ Environment requirements come first.
 ### R-19 — The owner connects the AI engine of their choice
 - **Serves:** calendars hold sensitive business information (R-3). Only the owner can weigh smarter verdicts against sending meetings off the machine.
 - **Who it serves:** Installer.
-- **What they get:** rules mode until they switch. They then enter an endpoint, a model and an API key for any engine, on their own machine or in the cloud, test the connection, and can switch at any time. Settings say plainly that the whole invite is sent, and that with a cloud engine it leaves the computer. The key is kept in the desktop's password store.
+- **What they get:** rules mode until they switch. They then enter an endpoint, a model and an API key for any engine, on their own machine or in the cloud, test the connection, and can switch at any time. For an engine that offers one model, the model can be left empty (R-23). Settings say plainly that the whole invite is sent, and that with a cloud engine it leaves the computer. The key is kept in the desktop's password store.
 - **State:** real
 - **Evidence:** verified in code
 
@@ -171,6 +171,20 @@ Environment requirements come first.
 - **Serves:** "you should already be on the road". A drive time alone leaves no time to say goodbye, walk to the car or park, so the owner arrives late.
 - **Who it serves:** Calendar owner.
 - **What they get:** one buffer setting, 10 minutes by default, added to every in-person travel time and shown apart on the card and in the menu (D-045).
+- **State:** intended
+- **Evidence:** none
+
+### R-23 — Swapping the engine's model needs nothing in payAttention
+- **Serves:** "install once and do almost no setup" (users.md, Installer). An owner who runs their own engine changes its model often. A model name they must remember to retype is setup that comes back every time, and when they forget, AI mode quietly stops working.
+- **Who it serves:** Installer, Calendar owner.
+- **What they get:** they leave the Model field empty, and payAttention uses the first model the engine lists, which for an engine that runs one model is the one it has loaded. After a swap, AI verdicts continue with no change in payAttention. "Test connection" shows which model is used. An engine that lists no model is a setup problem, and the rules decide until a model is entered (D-052). Models that think before answering work as well as those that do not (D-053).
+- **State:** intended
+- **Evidence:** none
+
+### R-24 — The AI warning clears itself when the engine answers again
+- **Serves:** warnings that stay on when nothing is wrong are the ones the owner "learned to ignore" (problem.md). A warning that says the AI is down after it has come back is exactly that.
+- **Who it serves:** Calendar owner.
+- **What they get:** "AI unavailable — using rules" shows only while the engine's latest ask has failed. It is gone as soon as the engine gives an AI verdict, and the meetings that failed are asked again right away, without the owner doing anything (D-054).
 - **State:** intended
 - **Evidence:** none
 
