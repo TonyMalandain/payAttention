@@ -1,7 +1,7 @@
 # ADR-0010 — AI mode: the AI helper judges every meeting without an override, from a bounded copy of the whole invite, as stored data that never sits on the alert path
 - **Date:** 2026-09-27
 - **Kind:** reversible, except the stored formats: the `verdict-source`, `ai-endpoint`, `ai-model` and `ai-verdicts` schema keys (`data.md`). None of them has shipped yet.
-- **Status:** amended 2026-09-27 (see the end: D-022 to D-025; D-031)
+- **Status:** amended 2026-09-27 (see the end: D-022 to D-025; D-031); amended 2026-12-20 by ADR-0015 (D-052 to D-054: an empty model is the first model the engine lists; the D-031 status rule is replaced by D-054's, its recovery bound kept)
 - **Supersedes:** ADR-0008 (AI second opinion on "unsure" verdicts only, from the D-018 facts)
 
 ## Context

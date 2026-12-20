@@ -280,7 +280,12 @@ Rules the tests hold:
   `timeoutMs`, which must give `failed: timeout` within `timeoutMs` + 1 s), 401,
   429 with `Retry-After`, 500, a closed port, non-JSON, fenced JSON, a leading
   `<think>` block, and a 400 that rejects `response_format` (which must give one
-  retry without it).
+  retry without it). **[PG-22]** Also: a models list with one, several or no
+  models, a 404 and a 503 on `/models` (`no-model`, `no-model`, `server`); a
+  reply cut off with `finish_reason: "length"` (`out-of-tokens`); and a 400
+  refusing the thinking hint in Ollama's words (`"<model>" does not support
+  thinking`), which must give one retry without the hint (`interfaces.md`
+  §6.7).
 - **Injection.** Replies that try to do more than choose a verdict (markup,
   newlines, bidi controls, 10 000 characters, extra keys such as `joinUrl` or
   `mode`, a verdict of `MUST`) give either a clean verdict with a normalised

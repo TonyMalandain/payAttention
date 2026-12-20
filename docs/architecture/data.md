@@ -52,7 +52,7 @@ keyring (ADR-0009), never in GSettings.
 | `sound-enabled` | `b` | `true` | — | Play a sound at insist and takeover |
 | `verdict-source` | `s` | `'rules'` | choices `rules`, `ai` | The mode: who decides verdicts (R-18, D-019). Rules by default |
 | `ai-endpoint` | `s` | `'http://127.0.0.1:11434/v1'` | — | The AI engine's address (R-19, D-021). The default is Ollama on this computer. It must be usable (`interfaces.md` §6.4), or AI stays not set up |
-| `ai-model` | `s` | `''` | — | The model name. Empty means AI is not set up, even in AI mode |
+| `ai-model` | `s` | `''` | — | The model name. Empty means the first model the engine lists, read by the AI helper at each ask (D-052, ADR-0015; from PG-22 — before it, empty meant AI is not set up). The stored format does not change |
 
 One endpoint and one model, as the owner described them (D-021, ADR-0010).
 There is no stored "local" or "cloud" choice. Whether the invite leaves the
@@ -203,7 +203,9 @@ occurrence scope: one entry, chosen as above.
   engine. Any change to the bounded invite makes it **stale**: title,
   calendar name (D-024), time, length, status, busy/free, description, place,
   video link, organiser, or any guest, including one guest's response. So does a different endpoint or
-  model, or a new prompt version. A stale answer still applies while it is
+  Model setting, or a new prompt version. A model swapped on the engine
+  under an empty Model field does not: the engine tag holds the setting, not
+  the listed model (D-052, PG-22). A stale answer still applies while it is
   asked again, unless the engine is down or that meeting's own last ask
   failed (`interfaces.md` §6.3 and §6.5). The new answer overwrites the entry.
 - **What it holds that is new:** `reason` is text written by the model from

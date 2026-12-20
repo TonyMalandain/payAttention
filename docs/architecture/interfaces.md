@@ -511,7 +511,7 @@ constraints they must now meet.
      `prefs.js` (`boundaries.md`).
 
 
-## 6. AI mode (stable, protocol version 1) — revised 2026-09-27 for PG-4
+## 6. AI mode (stable, protocol version 2 from PG-22) — revised 2026-09-27 for PG-4; amended 2026-12-20 for PG-22 and PG-23 (ADR-0015)
 
 Decided in ADR-0007 (wire protocol and own client, accepted as D-021),
 ADR-0010 (AI mode: eligibility, the invite, stale answers, persistence and
@@ -526,6 +526,25 @@ since no version of it has shipped.
 version 1): cancelled, declined and all-day meetings are not asked (§6.1);
 the invite carries `calendar` after `title` (§6.2); conferencing-link queries
 and text passcodes are removed (§6.2); unknown keys are refused (§6.6).
+
+**Amended 2026-12-20** for D-052 to D-054 (ADR-0015), serving R-23 (a model
+swap on the engine needs nothing in payAttention) and R-24 ("AI unavailable"
+clears itself when the engine answers). The two tickets ship as two pull
+requests, in either order, and each change below is marked with the one that
+brings it:
+
+- **[PG-22]** an empty `ai-model` means the first model the engine lists,
+  read by the AI helper at each ask (§6.4, §6.7); every chat request carries
+  the thinking hint and a 2 000-token cap (§6.7); two new failure codes,
+  `no-model` and `out-of-tokens`, and the model on every `verdict`, which is
+  protocol version 2 (§6.5, §6.6); "Test connection" names the model (§6.9).
+- **[PG-23]** the status follows the latest ask, and a verdict grants every
+  failed waiting meeting one early re-ask (§6.5, §7.2, §7.3).
+
+Until a ticket's pull request merges, the code does what the earlier text
+said; that text is in git history at `96eaa45`. Neither ticket's part reads
+anything the other adds: PG-22's codes take existing rows of the §6.5 table,
+and PG-23's two columns apply to every row, whichever codes it holds.
 
 ### 6.1 Which occurrences are eligible (core)
 
@@ -710,7 +729,12 @@ exactly today's output.
 
 `config.ai` is null, or `{engineTag, utcOffsetMinutes}`. The controller
 builds it from the settings (`data.md`). It is null unless `verdict-source`
-is `ai`, `ai-model` is not empty, and `ai-endpoint` is **usable**.
+is `ai`, `ai-endpoint` is **usable**, and `ai-model` is empty or a usable
+model name (`normaliseModel`: 1 to 200 characters, no control character).
+**[PG-22]** An empty `ai-model` (or white space only) is
+`FIRST_LISTED_MODEL` (`''`): the AI helper uses the first model the engine
+lists, read at each ask (§6.7). The mode switch is the only on and off
+(D-019, D-052). *(Before PG-22: an empty `ai-model` gave null.)*
 
 Core exports two pure functions, which the controller, `prefs.js` and the AI
 helper all use:
@@ -729,7 +753,12 @@ helper all use:
 
 **Usable:** `https:` with any class, or `http:` with `loopback` or `private`.
 `http:` with `public` is not usable, so AI stays not set up, and prefs says
-why. `engineTag` = `normaliseEndpoint(endpoint) + "|" + model`.
+why. `engineTag` = `normaliseEndpoint(endpoint) + "|" + model`, where
+`model` is the setting, never the model the engine lists. **[PG-22]** So an
+empty field gives the tag `<endpoint>|`, and a model swapped on the engine
+keeps it: no stored answer turns stale, the budget is shared, and the helper
+is not respawned. Emptying or changing the field is a change of engine
+(D-052).
 
 Where the invite goes, for the prefs warning: `loopback` stays on this
 computer. Every other class leaves it.
@@ -737,7 +766,11 @@ computer. Every other class leaves it.
 ### 6.5 AI queue behaviour, inside the verdict component (app, internal but binding)
 
 *Revised 2026-09-27 for D-031 (a truthful "AI unavailable" line, and recovery
-within 5 minutes after an unreachable engine returns). The names in brackets
+within 5 minutes after an unreachable engine returns). Revised 2026-12-20 for
+D-054 [PG-23] (the "AI unavailable" line follows the engine's latest ask;
+failed meetings are asked again once right after a verdict), keeping D-031's
+recovery within 5 minutes, and for D-052/D-053 [PG-22] (two new failure
+codes in existing rows). The names in brackets
 are the code's (`app/aiQueue.js`, `app/aiBudget.js`). Since PG-8b the queue,
 the AI ticker, the engine sync and the withholding two-pass `judge` belong
 to the verdict component (`app/verdicts.js`, §3, §7.2), not the alert
@@ -752,8 +785,8 @@ one (the extension, the preview).*
 - **Waiting meeting.** A judged occurrence with an `aiAsk`, a non-null start,
   and `start ≥ now − cutoff`. This is the queue's pick test without the retry
   check. Every rule below that says "waiting" means exactly this set.
-- **Two pieces of failure state**, in memory, per engine (both emptied when
-  the engine changes):
+- **Failure state**, in memory, per engine (all emptied when the engine
+  changes):
   - **engine down** (`engineDown`, boolean): the engine cannot be asked right
     now, or its last ask did not reach it. Set and cleared only as the table
     below says.
@@ -761,6 +794,16 @@ one (the extension, the preview).*
     `failed`, whatever the code. A key leaves the set only on its own verdict
     or an engine change. This set is kept on its own; it is **not** derived
     from the per-occurrence retry records, which it no longer matches.
+  - **latest ask failed** (`latestAskFailed`, boolean) **[PG-23]**: the most
+    recent settled ask ended in anything but a `verdict`. Only a `verdict`
+    clears it. Not published: the status carries it.
+  - **early re-ask** (`earlyReaskDue`, `earlyReaskSpent`, two disjoint key
+    sets) **[PG-23]**: a key is *due* when another key's `verdict` arrived
+    while it was in failed keys and it was not already due or spent; it is
+    *spent* from the first outcome of its own ask that advances its retry;
+    it leaves both only on its own `verdict` or an engine change. A due key
+    is always in failed keys. The due set is published as `earlyReaskKeys`
+    (same object until its contents change, like `failedKeys`).
 - **What the verdict component passes to `judge`.** The stored `ai-verdicts` entries, except
   that it withholds the entry of a key that has an outstanding `aiAsk` when
   engine down is set, or that key is in failed keys. The rules then decide
@@ -768,10 +811,14 @@ one (the extension, the preview).*
   the verdict component never computes a fingerprint. A change of engine down,
   failed keys or the answers re-runs `judge`; a change of status alone needs
   only a render. Withholding never changes which keys carry `aiAsk`, so the
-  status (below) and `judge` never feed each other in a loop.
+  status (below) and `judge` never feed each other in a loop. **[PG-23]**
+  Early re-ask and latest ask failed play no part in withholding, so a change
+  of either alone needs no re-judge: a due key is withheld exactly as any
+  failed key until its own verdict.
 - **Never on the alert path.** The tick and `plan()` never call the queue or
   the AI helper, and never wait for them; the render reads only the frozen
-  state the queue last published (answers, failed keys, engine down, status),
+  state the queue last published (answers, failed keys, early re-ask keys
+  [PG-23], engine down, status),
   like overrides. The tick's one path into `app/verdicts.js` is
   `judgedList(now)`, which calls `judge` only, never the queue. An answer is
   written to `ai-verdicts` through the injected `writeAnswers` (in the
@@ -781,22 +828,41 @@ one (the extension, the preview).*
   (the helper's or the shell watchdog's), `tls` and `server`
   (`ENGINE_UNREACHABLE_CODES`).
 
-  | Outcome | engine down | failed keys | per-occurrence retry | engine pause | the spend for this ask |
-  |---|---|---|---|---|---|
-  | `verdict` | clear | remove the key | delete the key's record | unreachable backoff reset to none | kept |
-  | `failed`, unreachable code | set | add the key | advanced **only if engine down was clear when this ask was sent**; otherwise left as it was | `pausedUntil = max(pausedUntil, now + w)`, `w = nextEnginePauseMs(previous w)`: 30 s, doubling, **capped at 90 s** | **returned** to the budget |
-  | `failed`, `auth` / `config` / `no-key` | set | add | advanced | 30 min, or until `verdict-source`, `ai-endpoint` or `ai-model` changes | kept |
-  | `failed`, `rate-limited` | set | add | advanced | `Retry-After` if given (capped at 30 min), else 5 min | kept |
-  | `failed`, `bad-reply` | clear (the engine did reply) | add | advanced | unreachable backoff reset to none | kept |
-  | `failed`, `bad-request` | unchanged | add | advanced | none | kept |
-  | `lost` (helper could not start, exited, or broke the protocol), the key's **first in a row** | set | unchanged | none | none (the client's own restart backoff limits it) | **returned** |
-  | `lost`, the key's **second or later in a row** | set | add | advanced | none | **returned** |
-  | the budget refuses a send | set | unchanged | none | none | nothing was spent |
-  | the client could not be created, or settling threw | set | unchanged | none | none | — |
+  | Outcome | engine down | failed keys | per-occurrence retry | engine pause | the spend for this ask | latest ask failed [PG-23] | early re-ask [PG-23] |
+  |---|---|---|---|---|---|---|---|
+  | `verdict` | clear | remove the key | delete the key's record | unreachable backoff reset to none | kept | clear | the key's own due and spent marks removed; then every key in failed keys that is neither due nor spent becomes due |
+  | `failed`, unreachable code | set | add the key | advanced **only if engine down was clear when this ask was sent**; otherwise left as it was | `pausedUntil = max(pausedUntil, now + w)`, `w = nextEnginePauseMs(previous w)`: 30 s, doubling, **capped at 90 s** | **returned** to the budget | set | due → spent only when the retry is advanced; otherwise unchanged |
+  | `failed`, `auth` / `config` / `no-key` / `no-model` [PG-22] | set | add | advanced | 30 min, or until `verdict-source`, `ai-endpoint` or `ai-model` changes | kept | set | due → spent |
+  | `failed`, `rate-limited` | set | add | advanced | `Retry-After` if given (capped at 30 min), else 5 min | kept | set | due → spent |
+  | `failed`, `bad-reply` / `out-of-tokens` [PG-22] (`ENGINE_REPLIED_CODES`) | clear (the engine did reply) | add | advanced | unreachable backoff reset to none | kept | set | due → spent |
+  | `failed`, `bad-request` | unchanged | add | advanced | none | kept | set | due → spent |
+  | `lost` (helper could not start, exited, or broke the protocol), the key's **first in a row** | set | unchanged | none | none (the client's own restart backoff limits it) | **returned** | set | unchanged |
+  | `lost`, the key's **second or later in a row** | set | add | advanced | none | **returned** | set | due → spent |
+  | the budget refuses a send | set | unchanged | none | none | nothing was spent | unchanged | unchanged |
+  | the client could not be created, or settling threw | set | unchanged | none | none | — | unchanged | unchanged |
 
+  - **[PG-22]** `no-model` is a setup failure (D-052: the engine was
+    reached but lists no usable model, or has no models list), so it takes
+    the `config` row. `out-of-tokens` is a reply the engine gave but that
+    could not be read (D-053), so it takes the `bad-reply` row. The queue
+    names that row's codes once, as `ENGINE_REPLIED_CODES`, and tests
+    membership, never the literal `'bad-reply'`; whichever ticket lands
+    second keeps that constant.
   - "Advanced" means the key's record becomes `{waitMs: w, retryAt: now + w}`
     with `w = nextAskRetryMs(previous waitMs or null)`: 1 min, doubling, up to
-    30 min. The queue does not pick a key before its `retryAt`.
+    30 min. The queue does not pick a key before its `retryAt`, unless its
+    early re-ask is due [PG-23].
+  - **Early re-ask [PG-23].** The queue picks a due key without waiting for
+    its `retryAt`. Everything else about the pick is unchanged: soonest start
+    first, at most one in flight, nothing during a pause, `ready` and the
+    budget checked as for any ask. So early re-asks join the one queue with
+    meetings never asked, and each is an ordinary ask: it spends from the
+    budget and its outcome follows this table. A due key's mark becomes
+    spent exactly when an outcome of its own ask advances its retry (one
+    place in the code, where the retry is advanced); an unreachable failure
+    of an ask sent while the engine was down does not, so an outage probe
+    never spends it. Why once: a meeting whose own invite always fails must
+    not be re-asked after every other answer (D-054).
   - The ask's token records whether engine down was set when it was sent
     (`downAtSend`). So the first unreachable failure while the engine was
     fine counts against that meeting (it may be the meeting's own fault, for
@@ -837,10 +903,16 @@ one (the extension, the preview).*
     30 min. A key saved in prefs is in the keyring, which the shell cannot
     see. It applies to the next request, because the helper looks the key up
     per request. After fixing a key, the owner can switch the mode off and on
-    to end the pause at once.
+    to end the pause at once. **[PG-22]** `no-model` pauses the same way:
+    typing a model ends it (an engine change); loading a model in the engine
+    changes no setting, so the owner waits out the pause or switches the
+    mode off and on. A models list the engine cannot serve *yet* (llama.cpp
+    answers 503 while it loads a model) is `server`, so a swap meets the
+    90 s unreachable pause, never this one (D-052).
   - `unreachable backoff reset to none`: the next unreachable failure pauses
     30 s again. An engine change also resets it and ends any pause.
-- **Recovery bound (D-031).** Say the engine becomes reachable at time R.
+- **Recovery bound (kept from D-031 by D-054).** Say the engine becomes
+  reachable at time R.
   - No ask in flight at R: the pause in force ends by R + 90 s. The next pump
     (within 1 s) sends the soonest waiting meeting, because outage probes did
     not advance any retry and returned their spends. First ask by R + 91 s.
@@ -849,12 +921,15 @@ one (the extension, the preview).*
     a local engine). Then a pause of at most 90 s. First ask by R + 191 s;
     with the engine's own answer time of at most `timeoutMs` (90 s), the
     first answer arrives by about R + 281 s, inside 5 minutes.
-  - One verdict clears engine down, so the remaining waiting meetings follow
-    one at a time, soonest first.
+  - One verdict clears engine down and **[PG-23]** grants every failed
+    waiting meeting its early re-ask, so the remaining waiting meetings
+    follow one at a time, soonest first, including those held by their own
+    retry.
   - Two cases are outside the bound, on purpose: a budget already exhausted
     by *answered* requests (it would block with or without the outage), and a
     meeting held by its own retry from failures while the engine was fine,
-    or from its own lost streak (it would not be asked without the outage
+    or from its own lost streak, **whose early re-ask is already spent since
+    its own last verdict** [PG-23] (it would not be asked without the outage
     either).
 - **Budget.** At most 120 requests per rolling hour and 1 000 per rolling
   24 h, per `engineTag` (assumed; `constraints.md`). This is held in memory,
@@ -863,17 +938,21 @@ one (the extension, the preview).*
   budget blocks a waiting ask, engine down is set.
 - **Status for the View**, one of:
   - `off`: rules mode, or no usable engine;
-  - `unavailable`: **at least one waiting meeting is decided by the rules
-    because of a failure**, that is, engine down is set, or that meeting's
-    key is in failed keys;
+  - `unavailable` **[PG-23, D-054]**: **at least one meeting is waiting, and
+    engine down is set or the latest ask failed**;
   - `ok`: otherwise. This includes meetings not yet asked for the first time
-    while the engine is fine: the rules stand in for them, but nothing failed.
+    while the engine is fine, and a meeting still decided by the rules
+    because of its own failure once a later ask got a verdict: its row shows
+    the rule reason without "AI:" (D-054, a cost accepted).
 
   With `unavailable`, the menu shows "AI unavailable — using rules"; with
-  `ok` or `off` it shows no such line. So the line is hidden when every
-  waiting meeting has a current answer (there are then no waiting meetings),
-  and when the only failed meetings have started more than `cutoff` ago.
-  The status is computed at the end of **every** pump, whatever path it took
+  `ok` or `off` it shows no such line. So the line is gone at the first
+  render after any verdict, and never shows while no meeting is waiting.
+  `aiStatusOf` takes `{hasEngine, engineDown, latestAskFailed}`, never the
+  failed keys, so no meeting's own retry can hold the line on. *(Before
+  PG-23, D-031: `unavailable` while at least one waiting meeting was decided
+  by the rules because of a failure, that is, engine down, or its key in
+  failed keys.)* The status is computed at the end of **every** pump, whatever path it took
   (watchdog, pause, not ready, nothing to pick, budget, send), and after every
   settle, from the judged list and cutoff of the last pump and the current
   time. It is published only when it changes. It is not persisted.
@@ -884,7 +963,7 @@ one (the extension, the preview).*
   within `timeoutMs + 10 s` counts as `timeout`, and the helper is killed and
   respawned. Respawn backoff as for the calendar helper (`constraints.md`).
 
-### 6.6 Shell ↔ AI helper protocol (NDJSON over stdio, version 1)
+### 6.6 Shell ↔ AI helper protocol (NDJSON over stdio, version 2 from PG-22)
 
 Transport and lifecycle are as in §1: `gjs -m <extension dir>/ai/main.js`,
 stdin and stdout piped, stderr inherited, `G_MESSAGES_DEBUG` removed from its
@@ -895,9 +974,9 @@ version and validates every line on both sides.
 **Shell → helper**
 
 ```jsonc
-{"type":"configure","protocol":1,
+{"type":"configure","protocol":2,
  "endpoint":"http://127.0.0.1:11434/v1",   // must be usable (§6.4)
- "model":"…",
+ "model":"…",                              // "" = the first model the engine lists (PG-22), else a usable model name
  "timeoutMs":90000}                        // 90 000 loopback/private, 45 000 public (core constants, assumed)
 {"type":"judge","id":"<opaque, unique per helper run>","invite":{ …exactly §6.2… }}
 {"type":"probe","id":"…"}                  // "Test connection": core's fixed synthetic invite, no calendar data
@@ -921,12 +1000,27 @@ change to any AI message's keys is a protocol version bump. Core's
 functions throw on anything invalid, so neither side can write a line the
 other refuses.
 
+**Version 2 (2026-12-20, PG-22, ADR-0015).** `configure.model` is `""` (the
+first model the engine lists) or a usable model name (`normaliseModel`
+leaves it unchanged). `verdict` carries `"model"`, required: the model the
+chat request named, typed or listed, always a usable model name, never
+empty; a `verdict` without it is refused, so a helper cannot answer a probe
+without naming a model. The shell client does not use it; "Test connection"
+shows it (§6.9). `failed.code` adds `no-model` (the engine was reached but
+listed no usable model, or has no models list) and `out-of-tokens` (the reply
+was cut off by the token cap before it held a readable answer). Why a bump:
+a change to any AI message's keys is one (above). A shell still running
+version 1 code after an install meets a version 2 helper at `hello`, gets
+`protocol-mismatch`, and stops asking until the next login (`ready` stays
+false; the rules decide), instead of timing out every ask. Prefs and the
+preview are new processes and load matching code.
+
 **Helper → shell**
 
 ```jsonc
-{"type":"hello","protocol":1}
-{"type":"verdict","id":"…","verdict":"must"|"ignore","reason":"…"}   // reason already normalised (6.8)
-{"type":"failed","id":"…","code":"timeout"|"network"|"tls"|"auth"|"rate-limited"|"server"|"bad-reply"|"bad-request"|"no-key"|"config"}
+{"type":"hello","protocol":2}
+{"type":"verdict","id":"…","verdict":"must"|"ignore","reason":"…","model":"…"}   // reason already normalised (6.8)
+{"type":"failed","id":"…","code":"timeout"|"network"|"tls"|"auth"|"rate-limited"|"server"|"bad-reply"|"bad-request"|"no-key"|"config"|"no-model"|"out-of-tokens"}
 ```
 
 `rate-limited` may carry `"retryAfterS": <integer>`. There are no other fields
@@ -947,14 +1041,33 @@ breaking "stays on this computer". GNOME's default ignore list already covers
 loopback; this rule makes it hold when the owner's list does not. Other
 endpoints honour the desktop proxy (an `https:` key travels inside the TLS
 tunnel). libsoup 3: a session built with `proxy_resolver: null` uses no proxy;
-the default is the GNOME resolver (both measured 2026-09-27). The body:
+the default is the GNOME resolver (both measured 2026-09-27).
+
+**The model [PG-22].** With a typed model, the chat request names it and
+nothing else is asked. With `model` `""`, each ask first sends
+`GET <endpoint>/models`, with the same `Authorization` rule, proxy rule,
+redirect rule, deadline and body cap as the chat request (one private
+request path in `ai/transport.js`, so a key cannot skip the check), and
+uses `data[0].id` when it is a usable model name. Only that one field is
+read. 3xx → `config`; 401/403 → `auth`; 402/429 → `rate-limited`; 5xx or
+outside 200–599 → `server`; network, TLS and timeout as below; any other
+4xx, a 2xx without a usable first id, or a list over the cap → `no-model`,
+and no chat request is sent. The model is **not kept between asks**: two
+asks read the list twice. Why: a cached name sent after a swap can be
+refused with a 4xx, which is `config` and the 30-minute pause D-052 forbids;
+one local GET is small next to a generation, at most 120 an hour. This is
+setup for one ask, not a health probe: recovery probes are still real asks
+(ADR-0010, D-031, D-054). A model name, typed or listed, is never logged.
+
+The body:
 
 ```jsonc
-{"model":"…",
+{"model":"…",                                   // the typed model, or the listed one [PG-22]
  "messages":[{"role":"system","content":"<core's fixed instructions, PROMPT_VERSION>"},
              {"role":"user","content":"<JSON.stringify(invite)>"}],
  "temperature":0,
- "max_tokens":400,                              // room for a reasoning model's preamble
+ "max_tokens":2000,                             // room for a thinking model (D-053) [PG-22]; was 400
+ "reasoning_effort":"low",                      // the "keep thinking short" hint (D-053) [PG-22]; left out after a refusal (below)
  "response_format":{"type":"json_schema","json_schema":{"name":"verdict","strict":true,
    "schema":{"type":"object","additionalProperties":false,"required":["verdict","reason"],
              "properties":{"verdict":{"enum":["must","ignore"]},"reason":{"type":"string","maxLength":80}}}}}}
@@ -967,6 +1080,18 @@ the default is the GNOME resolver (both measured 2026-09-27). The body:
   must attend.
 - If the engine answers 400 and the error names `response_format`, the helper
   retries once without that field, and keeps it off for the rest of its run.
+- **[PG-22]** If the engine answers 400 or 422 to a request that carried
+  `reasoning_effort`, and the body contains `reasoning` or `think` in any
+  case (and does not name `response_format` while that was sent, which
+  takes the rule above first), the helper retries once without
+  `reasoning_effort`, and keeps it off **for that model name** for the rest
+  of its run. Why the wide match: Ollama, the default endpoint, refuses the
+  hint for a model that cannot think with `"<model>" does not support
+  thinking`, which never names the field; a literal match would map it to
+  `config` and pause AI for 30 min. Why per model: that refusal is a
+  property of the model, and with an empty Model field the helper outlives a
+  model swap. With both retries, an ask is at most one models request and
+  three chat requests.
 - HTTP mapping: connection refused, DNS failure, or any other libsoup
   session or protocol error → `network`; TLS error → `tls`; 3xx (redirects
   are not followed) → `config`; 401 or 403 → `auth`; 402 or 429 →
@@ -979,11 +1104,15 @@ the default is the GNOME resolver (both measured 2026-09-27). The body:
   `MAX_KEY_LENGTH`): the helper uses it before sending, and prefs uses it
   before saving, so the owner cannot save a key that would silently never be
   sent (PG-4d).
-- **One deadline**, `timeoutMs`, covers the key lookup, the request and the
-  single `response_format` retry, so an answer never comes later than
+- **One deadline**, `timeoutMs`, covers the key lookup, the models request
+  [PG-22], the chat request and its single retries (`response_format`, and
+  the hint [PG-22]), so an answer never comes later than
   `timeoutMs` + about 1 s and stays inside the shell's watchdog.
-- Only `choices[0].message.content` is read. Everything else in the body is
-  ignored.
+- Only `choices[0].message.content` and **[PG-22]**
+  `choices[0].finish_reason` are read. When `content` gives no verdict
+  (§6.8) and `finish_reason` is `"length"`, the outcome is `out-of-tokens`;
+  otherwise it is `bad-reply`. A readable verdict is a verdict whatever the
+  finish reason. Everything else in the body is ignored.
 
 ### 6.8 Reply validation (core) — data, never instructions
 
@@ -1019,8 +1148,15 @@ choose only its own verdict, because each request carries one invite.
   So a key is always saved under the address it will be sent to, and a test
   always tests what the shell will use (PG-4d; accepted by product).
 - "Test connection" spawns `ai/main.js` with `configure` from the applied
-  settings, then `probe`, and shows a clear yes, or no with the failure code
-  in plain words. It never sends calendar data.
+  settings (an empty Model field included [PG-22]), then `probe`, and shows a
+  clear yes, or no with the failure code in plain words. **[PG-22]** The yes
+  names the model the engine used (`verdict.model`, cleaned with `cleanText`,
+  shown as plain text, never markup: it is text from the engine). `no-model`
+  asks for a model; `out-of-tokens` says the model ran out of room before
+  answering. It never sends calendar data.
+- **[PG-22]** The Model field may be left empty; a help row under it says
+  what that means (the PRD's sentence). Like the Address field, it follows a
+  change of `ai-model` made outside the window.
 - **Where the code sits.** `prefs.js` stays one file at the extension root
   (GNOME loads it from there). It holds the widgets, the keyring write, and
   the one-off helper run for "Test connection". Every decision (what to show,
@@ -1072,8 +1208,10 @@ list**, and is the only caller of `core/judge.js`:
   what lets the AI ticker ask (the queue pumps the last list it was given).
   The counting is `aiProgressOf(ai, judged, cutoffMs, now)` in
   `app/aiQueue.js`, over §6.5's waiting meetings using the one `isWaiting`
-  definition: `byRules` = those whose own last ask failed (`failedKeys`), or
-  all of them while the engine is down; `pending` = the rest. Without an
+  definition: `byRules` = those whose own last ask failed (`failedKeys`)
+  and whose early re-ask is not due (`earlyReaskKeys`, [PG-23]), or all of
+  them while the engine is down; `pending` = the rest (a meeting due an
+  early re-ask is still awaited). Without an
   engine, and after `destroy()`, it is `{pending: 0, byRules: 0}`.
 - **After `destroy()`:** `judgedList` is empty, `feedFacts` is
   `{snapshot: null, acceptedAt: null, syncedAt: empty}`, `refresh` and
@@ -1145,8 +1283,8 @@ and `preview/report.js` (the text and JSON presenters). The split is
 
 - in rules mode (or AI mode with no usable engine): at once;
 - in AI mode: when `aiProgress(now).pending` is 0 (no waiting meeting is
-  still to be answered: each has a current answer, or its ask failed, or the
-  engine is down; 7.2), or when **5 minutes** have passed **counted from the
+  still to be answered: each has a current answer, or its ask failed and its
+  early re-ask is not due [PG-23], or the engine is down; 7.2), or when **5 minutes** have passed **counted from the
   first accepted snapshot**, not from start-up (assumed; the AI first-answer
   target in `constraints.md` is ≤ 5 min). Waiting meetings are then printed
   with the verdict the extension would show at that moment: the rule verdict.
@@ -1161,7 +1299,8 @@ to now + 36 h) whose end is after now, in judge order, must and ignore alike.
 The test alert is never shown.
 
 **Text output (default).** A header with the time, then the verdict source:
-the rules; AI with the model and where it runs from `endpointClass` (on this
+the rules; AI with the model (with an empty Model field, "the first model
+the engine lists" [PG-22]) and where it runs from `endpointClass` (on this
 computer / on the local network / on the internet, the last two saying
 invites leave the computer); or the rules because AI mode is on but its
 address or model cannot be used. Then per local day a heading, and per meeting: start–end time,
