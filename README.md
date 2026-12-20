@@ -78,7 +78,7 @@ Meeting rooms are not counted as guests. The full rules are in [`docs/prd/meetin
 
 By default the rules above decide. In **Settings → Verdicts** you can let an AI engine decide instead.
 
-Enter the engine's address and model. For Ollama on this computer, the address is already filled in (`http://127.0.0.1:11434/v1`); enter a model you have pulled, for example one that `ollama list` shows. For a cloud service, enter its `https://` address, its model and your API key.
+Enter the engine's address, and the model if you want to name one. For Ollama on this computer, the address is already filled in (`http://127.0.0.1:11434/v1`); enter a model you have pulled, for example one that `ollama list` shows. For a cloud service, enter its `https://` address, its model and your API key.
 
 For a local engine with one model loaded, you can leave the model empty: payAttention then uses the model the engine lists, so a model you swap on the engine needs nothing here. For a cloud service, enter the model. **Test connection** shows which model was used.
 

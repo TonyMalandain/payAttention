@@ -181,7 +181,7 @@ Architecture: `docs/architecture/` (ADR-0001…0006).
 
 Spec: `docs/prd/meeting-guardian.md`, "Addendum 2026-12-20 — AI mode across model swaps and engine restarts". One pull request each. There is no hard order between them. Whichever lands second fits the other: PG-22's new "ran out of tokens" failure counts as "the engine replied" under PG-23's rule. The product manager recommends PG-22 first, because it removes the cause on the owner's machine.
 
-- **PG-22 — Swapping the local model needs nothing in payAttention (size set by the senior engineer).** R-23, refines R-19; D-052, D-053; PRD part A.
+- **PG-22 — Swapping the local model needs nothing in payAttention (L; plan `docs/plans/PG-22.md`).** **BUILT 2026-12-20**, accepted in review round 1 (4d7b025), no defects; closes after the owner empties the Model field once and checks with a thinking model loaded (the keyring daemon is missing on the build machine, so `npm run smoke` and the keyring-dependent helper suites did not run there). R-23, refines R-19; D-052, D-053; PRD part A.
   - **What changes for the owner:**
     - the Model field can be left empty: payAttention then uses the first model the engine lists (`GET /v1/models`), and "Test connection" names the one picked; no model listed, or no list, is a setup problem, shown as such;
     - "Test connection" works with an empty field and names the model;
