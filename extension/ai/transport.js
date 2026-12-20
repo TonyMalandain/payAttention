@@ -66,11 +66,25 @@ export class HttpTransport {
      */
     post(request) {
         const { url, body, bearer, timeoutMs } = request;
+        return this._request('POST', url, body, bearer, timeoutMs);
+    }
+
+    /**
+     * The one request path: every request, whatever its method, goes through the key check, the deadline,
+     * the body cap and NO_REDIRECT here, so a key can never take a path that skips the check.
+     *
+     * @param {string} method
+     * @param {string} url
+     * @param {string|null} body sent as application/json; null sends no body
+     * @param {string|null} bearer
+     * @param {number} timeoutMs
+     */
+    _request(method, url, body, bearer, timeoutMs) {
         // Checked again at the network boundary: a key never goes over plain http to a non-loopback host.
         if (bearer !== null && !mayCarryKey(url))
-            throw new TypeError('HttpTransport.post: a key may not be sent to this endpoint');
+            throw new TypeError('HttpTransport: a key may not be sent to this endpoint');
         if (!Number.isInteger(timeoutMs) || timeoutMs < 1)
-            throw new TypeError('HttpTransport.post: timeoutMs must be an integer >= 1');
+            throw new TypeError('HttpTransport: timeoutMs must be an integer >= 1');
 
         return new Promise((resolve, reject) => {
             const cancellable = new Gio.Cancellable();
@@ -102,9 +116,10 @@ export class HttpTransport {
             };
 
             try {
-                const msg = Soup.Message.new('POST', url);
+                const msg = Soup.Message.new(method, url);
                 msg.set_flags(Soup.MessageFlags.NO_REDIRECT);
-                msg.set_request_body_from_bytes('application/json', new GLib.Bytes(new TextEncoder().encode(body)));
+                if (body !== null)
+                    msg.set_request_body_from_bytes('application/json', new GLib.Bytes(new TextEncoder().encode(body)));
                 if (bearer !== null)
                     msg.request_headers.append('Authorization', `Bearer ${bearer}`);
 

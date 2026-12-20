@@ -97,6 +97,26 @@ function rateLimited(retryAfter) {
 }
 
 /**
+ * The failure a status outside 2xx means (interfaces.md §6.7 HTTP mapping).
+ *
+ * @param {number} status
+ * @param {string|null} retryAfter
+ * @returns {{kind:'failed', code:string, retryAfterS?:number}}
+ */
+function failureForStatus(status, retryAfter) {
+    // Redirects are not followed, so a 3xx means the endpoint is wrong.
+    if (status >= 300 && status <= 399)
+        return { kind: 'failed', code: 'config' };
+    if (status === 401 || status === 403)
+        return { kind: 'failed', code: 'auth' };
+    if (status === 402 || status === 429)
+        return rateLimited(retryAfter);
+    if (status >= 400 && status <= 499)
+        return { kind: 'failed', code: 'config' };
+    return { kind: 'failed', code: 'server' };
+}
+
+/**
  * What one HTTP response means. Never throws. Reads only choices[0].message.content.
  *
  * @param {{status:number, retryAfter:string|null, body:string}} response
@@ -109,16 +129,7 @@ export function readChatResponse(response, withResponseFormat) {
     const { status, retryAfter, body } = response;
     if (status >= 200 && status <= 299)
         return readBody(body);
-    // Redirects are not followed, so a 3xx means the endpoint is wrong.
-    if (status >= 300 && status <= 399)
-        return { kind: 'failed', code: 'config' };
     if (status === 400 && withResponseFormat && body.includes('response_format'))
         return { kind: 'retry-without-format' };
-    if (status === 401 || status === 403)
-        return { kind: 'failed', code: 'auth' };
-    if (status === 402 || status === 429)
-        return rateLimited(retryAfter);
-    if (status >= 400 && status <= 499)
-        return { kind: 'failed', code: 'config' };
-    return { kind: 'failed', code: 'server' };
+    return failureForStatus(status, retryAfter);
 }
