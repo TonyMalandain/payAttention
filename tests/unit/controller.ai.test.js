@@ -321,7 +321,7 @@ describe('controller AI: stored answers and re-asking', () => {
     });
 });
 
-describe('controller AI: the truthful line and recovery (D-031)', () => {
+describe('controller AI: the truthful line and recovery (D-054)', () => {
     test('14. the line follows the latest ask; one verdict clears it (D-054)', () => {
         const SNAP2 = snapshot([MEETING, LATER], [WORK]);
         const start = T0 - 3 * HOUR;
@@ -367,7 +367,7 @@ describe('controller AI: the truthful line and recovery (D-031)', () => {
             h.aiTick(t);
         }
         const after = h.at(T0 + 10 * MIN + 31 * S).menu.aiStatus;
-        // MEETING waits on its own failure until T0 + 10 min, but the latest ask got a verdict: no line throughout.
+        // MEETING is due its early re-ask but waits because the client is not ready; the latest ask got a verdict: no line throughout.
         assert.ok(shown.every(([, s]) => s === null), JSON.stringify(shown.filter(([, s]) => s !== null)));
         assert.equal(after, null);
         assert.equal(allAsks(h).length, 2, 'no outcome in between');

@@ -1063,11 +1063,12 @@ describe('AiQueue', () => {
             return q;
         };
         afterEach(() => {
-            for (const q of queues) {
+            const made = queues;
+            queues = [];
+            for (const q of made) {
                 for (const [i, st] of q.states.entries())
                     assert.ok([...st.earlyReaskKeys].every(k => st.failedKeys.has(k)), `state ${i}: earlyReaskKeys ⊆ failedKeys`);
             }
-            queues = [];
         });
 
         test('the published earlyReaskKeys: the due keys, the same Set until its contents change', () => {
@@ -1347,6 +1348,54 @@ describe('AiQueue', () => {
             q.pump();
             assert.deepEqual(ns(q), [1, 2, 1]);
             assert.equal(q.client.asks.at(-1).at, T0 + 30 * S, 'A at once, not at its 1 min retry');
+        });
+
+        test('an engine change while A is due clears the mark: on E2, A is not spent by its first failure', () => {
+            const q = aDue();
+            assert.deepEqual([...q.state.earlyReaskKeys], [A.key]);
+            q.queue.setEngine(E2);
+            assert.equal(q.state.earlyReaskKeys.size, 0, 'nothing is due on E2');
+            q.pump();
+            assert.equal(q.client.engine, E2);
+            assert.deepEqual(ns(q), [1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], "C's E1 answer stands; B is next");
+            q.client.answer(VERDICT);
+            assert.deepEqual([...q.state.earlyReaskKeys], [A.key], "B's verdict grants A on E2");
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1], 'A is asked early on E2');
+        });
+
+        test('an engine change after a failed ask: the status reads ok at once (nothing has failed on E2)', () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.status, 'unavailable');
+            q.queue.setEngine(E2);
+            assert.equal(q.state.status, 'ok');
+            assert.equal(q.states.at(-1).status, 'ok');
+        });
+
+        test('a change of earlyReaskKeys alone publishes: C spends its re-ask while nothing else moves', () => {
+            const q = bothDue();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.status, 'unavailable');
+            assert.deepEqual([...q.state.earlyReaskKeys], [C.key]);
+            const before = q.state;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1, 3]);
+            const published = q.states.length;
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.states.length, published + 1, 'one publication');
+            const after = q.states.at(-1);
+            assert.equal(after.earlyReaskKeys.size, 0);
+            assert.equal(after.status, before.status);
+            assert.equal(after.failedKeys, before.failedKeys);
+            assert.equal(after.answers, before.answers);
+            assert.equal(after.engineDown, before.engineDown);
         });
 
         test('a failed meeting waits for its retry while no verdict has come', () => {
