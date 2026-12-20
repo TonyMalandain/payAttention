@@ -342,11 +342,21 @@ describe('controller AI: the truthful line and recovery (D-031)', () => {
 
         let h = setup({ settings: AI });
         toLatersVerdict(h);
-        h.at(start + MIN);
+        // The early re-ask: MEETING at the same second, not after its 1 min retry.
+        h.aiTick(start + S);
+        assert.equal(allAsks(h).length, 3);
+        assert.equal(openAsks(h)[0].invite.title, 'Client review');
+        assert.equal(h.at(start + S).menu.aiStatus, null);
+        h.client.answer(failed('bad-reply'));
+        assert.equal(h.at(start + S).menu.aiStatus, AI_UNAVAILABLE_TEXT, "MEETING's bad reply is the latest ask");
+        // Its early re-ask is spent: it waits for its retry, doubled to 2 min, and the line stays until a verdict.
         h.aiTick(start + MIN);
-        assert.equal(openAsks(h).length, 1);
+        assert.equal(allAsks(h).length, 3);
+        assert.equal(h.at(start + 2 * MIN).menu.aiStatus, AI_UNAVAILABLE_TEXT);
+        h.aiTick(start + S + 2 * MIN);
+        assert.equal(allAsks(h).length, 4);
         h.client.answer(verdict('must', 'client call'));
-        assert.equal(h.at(start + MIN).menu.aiStatus, null);
+        assert.equal(h.at(start + S + 2 * MIN).menu.aiStatus, null);
 
         h = setup({ settings: AI });
         toLatersVerdict(h);

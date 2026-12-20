@@ -5,6 +5,9 @@
 // outcome means, and what the controller passes to judge and to the view. It
 // decides; the AI helper client only carries. Gi-free, so Node tests it. Never
 // on the alert path: the controller reads only the frozen state it publishes.
+// D-054: the status follows the engine's latest ask, so one verdict clears
+// "AI unavailable"; and a verdict grants every failed meeting one early re-ask,
+// asked soonest first, one at a time, without waiting for its own retry.
 import { recordAiAnswer, pruneAiAnswers } from '../core/aiAnswers.js';
 import { RequestBudget } from './aiBudget.js';
 
@@ -15,7 +18,7 @@ export const ASK_RETRY_MAX_MS = 1_800_000;
 export const ENGINE_UNREACHABLE_CODES = Object.freeze(['network', 'timeout', 'tls', 'server']);
 /** Failure codes that mean the engine replied, but the reply could not be used (§6.5). Frozen. */
 export const ENGINE_REPLIED_CODES = Object.freeze(['bad-reply']);
-/** Engine pause after an unreachable failure: the first, and the cap (D-031, constraints.md). */
+/** Engine pause after an unreachable failure: the first, and the cap (D-054, which keeps D-031's recovery; constraints.md). */
 export const UNREACHABLE_PAUSE_FIRST_MS = 30_000;
 export const UNREACHABLE_PAUSE_MAX_MS = 90_000;
 /** Engine pause after 'auth', 'config' or 'no-key' (the engine or its setup refused us). */

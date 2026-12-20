@@ -1362,4 +1362,37 @@ describe('AiQueue', () => {
             assert.equal(q.client.asks.length, 2);
         });
     });
+
+    describe('22. the 2026-12-20 replay (D-054)', () => {
+        for (const code of ENGINE_REPLIED_CODES) {
+            test(`three unreachable failures, the engine returns, ${code}, then a verdict: ok at once, all answered within 5 min`, () => {
+                const q = makeQueue();
+                const meetings = [1, 2, 3, 4, 5].map(i => item(i, T0 + i * HOUR));
+                q.items = meetings;
+                q.queue.setEngine(E1);
+                const outcomes = [failed('network'), failed('network'), failed('network'), failed(code)];
+                let statusAtVerdict = null;
+                q.run(T0, T0 + 15 * MIN, a => {
+                    const i = q.client.asks.indexOf(a);
+                    q.client.answer(outcomes[i] ?? VERDICT);
+                    if (i === 4)
+                        statusAtVerdict = q.state.status;
+                });
+                const asks = q.client.asks;
+                const R = asks[3].at;
+                assert.deepEqual(asks.slice(0, 3).map(a => a.invite.n), [1, 2, 1], 'the outage probes');
+                assert.equal(asks[3].invite.n, 1, `the first ask after the return gets ${code}`);
+                assert.equal(asks[4].invite.n, 2, 'the next gets a verdict');
+                assert.equal(statusAtVerdict, 'ok', 'the line is gone at that settle');
+                assert.equal(asks[5].invite.n, 1, `the ${code} meeting is the next ask`);
+                assert.ok(asks[5].at - asks[4].at <= S, 'right after the verdict, not at its retry');
+                for (const m of meetings)
+                    assert.ok(Object.hasOwn(q.state.answers, m.key), m.key);
+                assert.equal(asks.length, 9, 'one ask per meeting after the verdict');
+                assert.ok(asks.at(-1).at - R < 5 * MIN, `all answered by R + ${(asks.at(-1).at - R) / S} s`);
+                assert.equal(q.state.failedKeys.size, 0);
+                assert.equal(q.state.status, 'ok');
+            });
+        }
+    });
 });

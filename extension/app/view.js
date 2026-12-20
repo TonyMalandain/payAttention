@@ -9,7 +9,7 @@ import {
     calendarLabel, stepHeadline, countdownCaption,
 } from '../core/display.js';
 
-/** The menu line while a waiting meeting is decided by the rules because of an AI failure (PRD addendum, D-031). */
+/** The menu line while a meeting is waiting and the engine is down or its latest ask failed (PRD addendum, D-054). */
 export const AI_UNAVAILABLE_TEXT = 'AI unavailable — using rules';
 
 /** Travel times the owner can pick, in minutes (PRD §4). */
