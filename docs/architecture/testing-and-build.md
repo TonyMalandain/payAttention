@@ -340,10 +340,12 @@ The controller is tested with fake AI clients:
   the end of each pause (30 s, 60 s, 90 s, 90 s…), the probes' spends are
   returned, and once it answers, the soonest waiting meeting is asked within
   91 s of the engine returning, even after a full hour of outage;
-- a truthfulness test (D-031): the status is `ok` while meetings wait for
-  their first answer with the engine fine, `unavailable` while any waiting
-  meeting's last ask failed or the engine is down, and `ok` again once each
-  waiting meeting has a current answer or the failed ones pass `cutoff`.
+- a truthfulness test (D-054, [PG-23]): the status is `ok` while meetings
+  wait for their first answer with the engine fine, `unavailable` while a
+  meeting is waiting and the engine is down or its latest ask failed, and `ok`
+  again at the first verdict after that, or once no meeting is waiting; after
+  a verdict, every meeting that failed is asked again once, soonest first,
+  without waiting for its own retry.
 
 ## Layer 2c — the preview, installed (fake data, fake engine)
 
