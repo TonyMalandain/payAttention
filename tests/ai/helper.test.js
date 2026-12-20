@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createAiSession, startAiHelper, TEST_MODEL } from './session.js';
-import { startFakeEngine, chatEnvelope } from './fakeEngine.js';
+import { startFakeEngine, chatEnvelope, modelsEnvelope } from './fakeEngine.js';
 import {
     hostileInvite, TITLE, CALENDAR, ORGANISER_NAME, ORGANISER_EMAIL, ROOM_NAME, ROOM_EMAIL, GUEST_COUNT,
 } from './inviteFixture.js';
@@ -379,6 +379,67 @@ describe('AI helper failures, through the real Soup stack', { skip: SKIP }, () =
                 await tlsEngine.close();
             }
         });
+});
+
+describe('AI helper with an empty model: the first model the engine lists (D-052)', { skip: SKIP }, () => {
+    let session, engine;
+    let helper = null;
+
+    /** A helper configured with an empty model; queue the handlers, probe, and return its one reply. */
+    async function probeWith(...handlers) {
+        helper = startAiHelper(session.env);
+        assert.deepEqual(await helper.nextMessage(5000), { type: 'hello', protocol: AI_PROTOCOL_VERSION });
+        helper.configure(engine.endpoint, 10000, '');
+        engine.queue(...handlers);
+        helper.send({ type: 'probe', id: 'm1' });
+        return helper.nextMessage(10000);
+    }
+
+    before(async () => {
+        session = await createAiSession('listed');
+        engine = await startFakeEngine();
+    });
+
+    afterEach(() => {
+        helper?.kill();
+        helper = null;
+    });
+
+    after(async () => {
+        await engine?.close();
+        await session?.stop();
+    });
+
+    test('one listed model gives a verdict naming it: GET /v1/models, then POST /v1/chat/completions', async () => {
+        const before = engine.requests.length;
+        const reply = await probeWith({ status: 200, body: modelsEnvelope(['gpt-oss-20b']) });
+        assert.deepEqual(reply, { type: 'verdict', id: 'm1', verdict: 'must', reason: 'fake engine', model: 'gpt-oss-20b' });
+        const sent = engine.requests.slice(before);
+        assert.deepEqual(sent.map(r => [r.method, r.path]), [['GET', '/v1/models'], ['POST', '/v1/chat/completions']]);
+        assert.equal(sent[0].body, '');
+        assert.equal(JSON.parse(sent[1].body).model, 'gpt-oss-20b');
+    });
+
+    test('several listed: the first is used', async () => {
+        const before = engine.requests.length;
+        const reply = await probeWith({ status: 200, body: modelsEnvelope(['first-model', 'second-model']) });
+        assert.equal(reply.model, 'first-model');
+        assert.equal(JSON.parse(engine.requests.slice(before)[1].body).model, 'first-model');
+    });
+
+    test('an empty list and a 404 on /models are no-model, and no chat request is sent', async () => {
+        for (const handler of [{ status: 200, body: '{"object":"list","data":[]}' }, { status: 404, body: 'Not Found' }]) {
+            const before = engine.requests.length;
+            assert.deepEqual(await probeWith(handler), { type: 'failed', id: 'm1', code: 'no-model' });
+            assert.deepEqual(engine.requests.slice(before).map(r => r.method), ['GET']);
+            helper.kill();
+        }
+    });
+
+    test('a 503 on /models (an engine loading a model) is server', async () => {
+        assert.deepEqual(await probeWith({ status: 503, body: '{"error":{"message":"Loading model"}}' }),
+            { type: 'failed', id: 'm1', code: 'server' });
+    });
 });
 
 describe('AI helper injection corpus (the same corpus as core, Layer 1)', { skip: SKIP }, () => {

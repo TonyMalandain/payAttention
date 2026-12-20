@@ -7,6 +7,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     MAX_TOKENS, THINKING_HINT_EFFORT, MAX_KEY_LENGTH, chatUrl, chatRequestBody, bearerFrom, readChatResponse,
+    modelsUrl, readModelsResponse,
 } from '../../extension/ai/chat.js';
 import { SYSTEM_PROMPT, REPLY_JSON_SCHEMA, PROBE_INVITE } from '../../extension/core/aiPrompt.js';
 import { REPLY_CORPUS } from '../unit/support/replyCorpus.js';
@@ -253,5 +254,67 @@ describe('readChatResponse', () => {
             choices: [{ message: { content: '{"verdict":"ignore","reason":"r"}' } }],
         });
         assert.deepEqual(readChatResponse(ok200(body), BOTH), { kind: 'verdict', verdict: 'ignore', reason: 'r' });
+    });
+});
+
+describe('modelsUrl', () => {
+    test('appends /models to the normalised endpoint', () => {
+        assert.equal(modelsUrl('http://127.0.0.1:8080/v1'), 'http://127.0.0.1:8080/v1/models');
+    });
+});
+
+describe('readModelsResponse', () => {
+    const failed = (code, extra = {}) => ({ kind: 'failed', code, ...extra });
+    const list = (data, status = 200) => ({ status, retryAfter: null, body: JSON.stringify({ object: 'list', data }) });
+    const raw = (status, body = '', retryAfter = null) => ({ status, retryAfter, body });
+
+    test('a 2xx list gives its first id', () => {
+        assert.deepEqual(readModelsResponse(list([{ id: 'gpt-oss-20b', object: 'model' }])),
+            { kind: 'model', model: 'gpt-oss-20b' });
+        assert.deepEqual(readModelsResponse(list([{ id: 'a' }], 203)), { kind: 'model', model: 'a' });
+    });
+
+    test('only the first entry is read: a second entry that is not usable is never looked at', () => {
+        for (const second of [null, { id: 'b\u0000' }, { id: 7 }, 'x'])
+            assert.deepEqual(readModelsResponse(list([{ id: 'a' }, second])), { kind: 'model', model: 'a' },
+                JSON.stringify(second));
+    });
+
+    test('a 2xx with no usable first id is no-model', () => {
+        const bodies = [
+            'not json', 'null', '[]', '{}', '{"data":{}}', '{"data":"a"}', JSON.stringify({ data: [] }),
+            JSON.stringify({ data: [null] }), JSON.stringify({ data: [{}] }), JSON.stringify({ data: [{ id: 7 }] }),
+            JSON.stringify({ data: [{ id: '' }] }), JSON.stringify({ data: [{ id: ' a' }] }),
+            JSON.stringify({ data: [{ id: 'm'.repeat(201) }] }), JSON.stringify({ data: [{ id: 'm\u0007' }] }),
+            JSON.stringify({ data: [{ name: 'a' }, { id: 'b' }] }),
+        ];
+        for (const body of bodies)
+            assert.deepEqual(readModelsResponse(raw(200, body)), failed('no-model'), body.slice(0, 40));
+    });
+
+    test('a first id of exactly 200 characters is a model', () => {
+        const id = 'm'.repeat(200);
+        assert.deepEqual(readModelsResponse(list([{ id }])), { kind: 'model', model: id });
+    });
+
+    test('401 and 403 are auth; 402 and 429 are rate-limited, with retryAfterS from Retry-After seconds', () => {
+        assert.deepEqual(readModelsResponse(raw(401)), failed('auth'));
+        assert.deepEqual(readModelsResponse(raw(403)), failed('auth'));
+        assert.deepEqual(readModelsResponse(raw(402)), failed('rate-limited'));
+        assert.deepEqual(readModelsResponse(raw(429, '', '7')), failed('rate-limited', { retryAfterS: 7 }));
+    });
+
+    test('any other 4xx is no-model: the engine has no models list (404) or refused it', () => {
+        for (const status of [400, 404, 405, 422, 499])
+            assert.deepEqual(readModelsResponse(raw(status, '{"error":"not found"}')), failed('no-model'), String(status));
+    });
+
+    test('3xx is config: redirects are not followed', () => {
+        assert.deepEqual(readModelsResponse(raw(302)), failed('config'));
+    });
+
+    test('5xx (llama.cpp loading a model answers 503) and anything outside 200-599 are server', () => {
+        for (const status of [500, 503, 599, 600, 199, 0])
+            assert.deepEqual(readModelsResponse(raw(status, '{"error":"Loading model"}')), failed('server'), String(status));
     });
 });

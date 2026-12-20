@@ -41,6 +41,7 @@ function start() {
         diagnose: reportDiagnostic,
         lookupKey,
         post: r => transport.post(r),
+        get: r => transport.get(r),
         now: () => Date.now(),
         onFatal: fatal,
     });

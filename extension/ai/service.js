@@ -8,14 +8,15 @@
 // replies, the key or the endpoint.
 import { parseAiShellLine, validateAiHelperMessage } from '../core/aiProtocol.js';
 import { PROBE_INVITE } from '../core/aiPrompt.js';
-import { mayCarryKey } from '../core/aiEngine.js';
-import { chatUrl, chatRequestBody, bearerFrom, readChatResponse } from './chat.js';
+import { mayCarryKey, FIRST_LISTED_MODEL } from '../core/aiEngine.js';
+import { chatUrl, chatRequestBody, bearerFrom, readChatResponse, modelsUrl, readModelsResponse } from './chat.js';
 
 /**
  * @typedef {{state:'found', key:string} | {state:'absent'} | {state:'unavailable'}} KeyLookup
  * @typedef {{url:string, body:string, bearer:string|null, timeoutMs:number}} ChatPost
+ * @typedef {{url:string, bearer:string|null, timeoutMs:number}} ModelsGet
  * @typedef {{ok:true, status:number, retryAfter:string|null, body:string}
- *         | {ok:false, code:'timeout'|'network'|'tls'|'bad-reply'}} PostResult
+ *         | {ok:false, code:'timeout'|'network'|'tls'|'bad-reply'}} HttpResult
  */
 
 /** The id of a raw judge or probe line, when a bad-request reply to it would be valid; else null. */
@@ -36,11 +37,12 @@ export class AiService {
      * @param {{send: (message:object) => void,
      *          diagnose: (code:string, detail?:string) => void,
      *          lookupKey: (endpoint:string) => Promise<KeyLookup>,
-     *          post: (request:ChatPost) => Promise<PostResult>,
+     *          post: (request:ChatPost) => Promise<HttpResult>,
+     *          get: (request:ModelsGet) => Promise<HttpResult>,
      *          now: () => number,
      *          onFatal: () => void}} parts
-     *   send formats through formatAiHelperMessage; lookupKey never rejects; post
-     *   rejects only on a programming error; now is in ms.
+     *   send formats through formatAiHelperMessage; lookupKey never rejects; post and get
+     *   reject only on a programming error; now is in ms.
      */
     constructor(parts) {
         this._parts = parts;
@@ -108,9 +110,11 @@ export class AiService {
     }
 
     async _ask(id, invite) {
-        const { lookupKey, post, now, send } = this._parts;
-        const { endpoint, model, timeoutMs } = this._config;
+        const { lookupKey, post, get, now, send } = this._parts;
+        const { endpoint, timeoutMs } = this._config;
         const started = now();
+        // One deadline covers the lookup, the models list, the chat request and its two single retries (§6.7).
+        const remainingMs = () => timeoutMs - (now() - started);
 
         // A keyless private-network engine never touches the keyring, so a locked keyring cannot block it.
         let bearer = null;
@@ -123,9 +127,31 @@ export class AiService {
             bearer = b.bearer;
         }
 
-        // One deadline covers the lookup, the request and its two single retries (§6.7).
+        // With an empty model, the first model the engine lists, read at every ask: never kept, so a model
+        // swapped on the engine is followed (§6.7, D-052).
+        let model = this._config.model;
+        if (model === FIRST_LISTED_MODEL) {
+            const remaining = remainingMs();
+            if (remaining < 1) {
+                this._fail(id, 'timeout');
+                return;
+            }
+            const result = await get({ url: modelsUrl(endpoint), bearer, timeoutMs: Math.floor(remaining) });
+            if (!result.ok) {
+                // A list over the body cap is no usable list, not an unusable chat reply.
+                this._fail(id, result.code === 'bad-reply' ? 'no-model' : result.code);
+                return;
+            }
+            const listed = readModelsResponse(result);
+            if (listed.kind === 'failed') {
+                this._fail(id, listed.code, { status: result.status, retryAfterS: listed.retryAfterS });
+                return;
+            }
+            model = listed.model;
+        }
+
         for (;;) {
-            const remaining = timeoutMs - (now() - started);
+            const remaining = remainingMs();
             if (remaining < 1) {
                 this._fail(id, 'timeout');
                 return;

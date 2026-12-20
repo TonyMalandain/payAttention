@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Tony Malandain
 
-// One HTTP POST to the engine (ADR-0007, interfaces.md §6.7): one deadline for
-// connect, send and the whole body read, a cap on the body, and no redirects.
-// The only code in the extension that opens a socket.
+// One HTTP request to the engine, a POST or a GET (ADR-0007, interfaces.md §6.7):
+// one deadline for connect, send and the whole body read, a cap on the body, and
+// no redirects. The only code in the extension that opens a socket.
 import Soup from 'gi://Soup?version=3.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -60,13 +60,26 @@ export class HttpTransport {
      * connect, send and the whole body read.
      *
      * @param {import('./service.js').ChatPost} request
-     * @returns {Promise<import('./service.js').PostResult>}
+     * @returns {Promise<import('./service.js').HttpResult>}
      * @throws {TypeError} (synchronously) when bearer is not null and mayCarryKey(url) is false,
      *         or timeoutMs is not an integer >= 1
      */
     post(request) {
         const { url, body, bearer, timeoutMs } = request;
         return this._request('POST', url, body, bearer, timeoutMs);
+    }
+
+    /**
+     * GET request.url with no body, under exactly post's rules: the bearer only when not null, no redirects,
+     * one deadline, the body cap.
+     *
+     * @param {import('./service.js').ModelsGet} request
+     * @returns {Promise<import('./service.js').HttpResult>}
+     * @throws {TypeError} (synchronously) as post
+     */
+    get(request) {
+        const { url, bearer, timeoutMs } = request;
+        return this._request('GET', url, null, bearer, timeoutMs);
     }
 
     /**

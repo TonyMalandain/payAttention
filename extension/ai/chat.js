@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Tony Malandain
 
-// The Chat Completions exchange as data (interfaces.md §6.7, §6.8): what is
-// sent, which key may go in the header, and what a response means. No I/O and
-// no gi:// import, so it runs under Node and gjs alike.
+// The exchanges with the engine as data (interfaces.md §6.7, §6.8): the chat
+// request and the models list, what is sent, which key may go in the header,
+// and what a response means. No I/O and no gi:// import, so it runs under Node
+// and gjs alike.
 import { SYSTEM_PROMPT, REPLY_JSON_SCHEMA, parseReply } from '../core/aiPrompt.js';
-import { isSendableKey } from '../core/aiEngine.js';
+import { isSendableKey, normaliseModel } from '../core/aiEngine.js';
 
 export { MAX_KEY_LENGTH } from '../core/aiEngine.js';
 
@@ -151,4 +152,44 @@ export function readChatResponse(response, sent) {
     if ((status === 400 || status === 422) && !namesFormat && sent.thinkingHint && HINT_REFUSAL.test(body))
         return { kind: 'retry-without-hint' };
     return failureForStatus(status, retryAfter);
+}
+
+/**
+ * @param {string} endpoint already normalised (configure was validated)
+ * @returns {string} endpoint + '/models'
+ */
+export function modelsUrl(endpoint) {
+    return endpoint + '/models';
+}
+
+/** The first listed model, when its id is a usable model name. Only data[0].id is read. */
+function readModelsBody(body) {
+    let obj;
+    try {
+        obj = JSON.parse(body);
+    } catch {
+        return { kind: 'failed', code: 'no-model' };
+    }
+    const id = Array.isArray(obj?.data) ? obj.data[0]?.id : undefined;
+    if (typeof id !== 'string' || normaliseModel(id) !== id)
+        return { kind: 'failed', code: 'no-model' };
+    return { kind: 'model', model: id };
+}
+
+/**
+ * What a models-list response means (interfaces.md §6.7, "The model"). Never throws.
+ * A reachable engine with no usable list is no-model; an engine that cannot serve it yet (5xx) is server.
+ *
+ * @param {{status:number, retryAfter:string|null, body:string}} response
+ * @returns {{kind:'model', model:string} | {kind:'failed', code:string, retryAfterS?:number}}
+ */
+export function readModelsResponse(response) {
+    const { status, retryAfter, body } = response;
+    if (status >= 200 && status <= 299)
+        return readModelsBody(body);
+    const failure = failureForStatus(status, retryAfter);
+    // A 4xx that is not about the key or the quota: this engine has no models list (404) or will not give it.
+    if (status >= 400 && status <= 499 && failure.code === 'config')
+        return { kind: 'failed', code: 'no-model' };
+    return failure;
 }

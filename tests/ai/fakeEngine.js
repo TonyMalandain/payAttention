@@ -16,6 +16,11 @@ export function chatEnvelope(content, finishReason = 'stop') {
     });
 }
 
+/** A 200 body in the OpenAI models-list shape, listing the given ids in order. */
+export function modelsEnvelope(ids) {
+    return JSON.stringify({ object: 'list', data: ids.map(id => ({ id, object: 'model', created: 0, owned_by: 'fake' })) });
+}
+
 /**
  * An HTTP (or HTTPS when tls is given) server on 127.0.0.1, port chosen by the OS.
  * Records every request as {method, path, headers, body, receivedAt}, answeredAt when answered,

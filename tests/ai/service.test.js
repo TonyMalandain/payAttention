@@ -6,12 +6,14 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { AiService } from '../../extension/ai/service.js';
-import { chatUrl, chatRequestBody } from '../../extension/ai/chat.js';
+import { chatUrl, chatRequestBody, modelsUrl } from '../../extension/ai/chat.js';
 import { AI_PROTOCOL_VERSION, formatAiHelperMessage } from '../../extension/core/aiProtocol.js';
 import { PROBE_INVITE } from '../../extension/core/aiPrompt.js';
 
 const LOOPBACK = 'http://127.0.0.1:1/v1';
 const MODEL = 'test-model';
+// The model a fake engine lists: a name from the engine, so case 14 checks it never reaches a diagnostic.
+const LISTED = 'listed-model-7f3a';
 const TITLE = 'Quarterly secret merger review';
 const REASON = 'fake engine reason text';
 const KEY = 'pa-unit-key-5d1c';
@@ -34,22 +36,38 @@ const FORMAT_ONLY = Object.freeze({ responseFormat: true, thinkingHint: false })
 const HINT_ONLY = Object.freeze({ responseFormat: false, thinkingHint: true });
 const NEITHER = Object.freeze({ responseFormat: false, thinkingHint: false });
 
-const configure = (endpoint = LOOPBACK, timeoutMs = 10000) =>
-    JSON.stringify({ type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model: MODEL, timeoutMs });
+const configure = (endpoint = LOOPBACK, timeoutMs = 10000, model = MODEL) =>
+    JSON.stringify({ type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model, timeoutMs });
+/** configure with an empty model: the first model the engine lists. */
+const configureListed = (endpoint = LOOPBACK, timeoutMs = 10000) => configure(endpoint, timeoutMs, '');
+/** A 200 models list in the OpenAI shape. */
+const models = (...ids) => ({ ok: true, status: 200, retryAfter: null,
+    body: JSON.stringify({ object: 'list', data: ids.map(id => ({ id, object: 'model', owned_by: 'x' })) }) });
 const judge = (id, invite = INVITE) => JSON.stringify({ type: 'judge', id, invite });
 const probe = id => JSON.stringify({ type: 'probe', id });
 
 const allDiagnostics = [];
 const secrets = [TITLE, 'Discuss the deal', 'Olga Organiser', 'olga@example.invalid', REASON, KEY,
-    '127.0.0.1', 'example.test', '10.0.0.5', 'gpu.lan'];
+    '127.0.0.1', 'example.test', '10.0.0.5', 'gpu.lan', LISTED];
 
 /**
- * A service over fakes. `posts` is the script for post(): each entry is a
- * PostResult, or {advanceMs, result}, or a function (request) => Promise<PostResult>.
+ * A service over fakes. `posts` is the script for post(), `gets` for get(): each entry is an
+ * HttpResult, or {advanceMs, result}, or a function (request) => Promise<HttpResult>.
+ * An empty `gets` lists LISTED; `calls` records 'get' and 'post' in order.
  */
-function harness({ lookup = { state: 'absent' }, lookupAdvanceMs = 0, posts = [] } = {}) {
-    const h = { sent: [], diagnostics: [], lookups: [], requests: [], clock: 1_000_000, fatal: 0 };
+function harness({ lookup = { state: 'absent' }, lookupAdvanceMs = 0, posts = [], gets = [] } = {}) {
+    const h = { sent: [], diagnostics: [], lookups: [], requests: [], gets: [], calls: [], clock: 1_000_000, fatal: 0 };
     const script = [...posts];
+    const getScript = [...gets];
+    const play = (next, request) => {
+        if (typeof next === 'function')
+            return next(request);
+        if (Object.hasOwn(next, 'advanceMs')) {
+            h.clock += next.advanceMs;
+            return next.result;
+        }
+        return next;
+    };
     h.service = new AiService({
         send: m => {
             formatAiHelperMessage(m); // throws on anything the shell would refuse
@@ -66,14 +84,13 @@ function harness({ lookup = { state: 'absent' }, lookupAdvanceMs = 0, posts = []
         },
         post: async request => {
             h.requests.push(request);
-            const next = script.shift() ?? VERDICT;
-            if (typeof next === 'function')
-                return next(request);
-            if (Object.hasOwn(next, 'advanceMs')) {
-                h.clock += next.advanceMs;
-                return next.result;
-            }
-            return next;
+            h.calls.push('post');
+            return play(script.shift() ?? VERDICT, request);
+        },
+        get: async request => {
+            h.gets.push(request);
+            h.calls.push('get');
+            return play(getScript.shift() ?? models(LISTED), request);
         },
         now: () => h.clock,
         onFatal: () => h.fatal++,
@@ -306,6 +323,124 @@ describe('AiService', () => {
         await h.line(judge('j2'));
         assert.equal(h.fatal, 1);
         assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j2', verdict: 'must', reason: REASON, model: MODEL }]);
+    });
+
+    test('15a. an empty model: one GET of the models list, then one POST naming the first listed id', async () => {
+        const h = harness({ gets: [models(LISTED, 'second-model')] });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.deepEqual(h.calls, ['get', 'post']);
+        assert.equal(h.gets[0].url, modelsUrl(LOOPBACK));
+        assert.equal(h.requests[0].url, chatUrl(LOOPBACK));
+        assert.equal(h.requests[0].body, chatRequestBody(LISTED, INVITE, BOTH));
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON, model: LISTED }]);
+    });
+
+    test('15b. each ask reads the list again, so a model swapped on the engine is followed', async () => {
+        const h = harness({ gets: [models('model-a'), models('model-b')] });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        await h.line(probe('p2'));
+        assert.deepEqual(h.calls, ['get', 'post', 'get', 'post']);
+        assert.equal(h.requests[0].body, chatRequestBody('model-a', INVITE, BOTH));
+        assert.equal(h.requests[1].body, chatRequestBody('model-b', PROBE_INVITE, BOTH));
+        assert.deepEqual(h.sent.map(m => [m.type, m.model]), [['verdict', 'model-a'], ['verdict', 'model-b']]);
+    });
+
+    test('15c. a typed model never reads the list', async () => {
+        const h = harness();
+        await h.line(configure());
+        await h.line(judge('j1'));
+        await h.line(probe('p2'));
+        assert.equal(h.gets.length, 0);
+        assert.equal(h.requests.length, 2);
+    });
+
+    test('15d. a models-list failure ends the ask with its code, and nothing is posted', async () => {
+        const status = (s, extra = {}) => ({ ok: true, status: s, retryAfter: null, body: '{"error":"x"}', ...extra });
+        const cases = [
+            [{ ok: false, code: 'network' }, 'network', 'network'],
+            [{ ok: false, code: 'tls' }, 'tls', 'tls'],
+            [{ ok: false, code: 'timeout' }, 'timeout', 'timeout'],
+            [{ ok: false, code: 'bad-reply' }, 'no-model', 'no-model'],
+            [status(503), 'server', 'server 503'],
+            [status(401), 'auth', 'auth 401'],
+            [status(403), 'auth', 'auth 403'],
+            [status(429, { retryAfter: '7' }), 'rate-limited', 'rate-limited 429'],
+            [status(302), 'config', 'config 302'],
+            [status(404), 'no-model', 'no-model 404'],
+            [models(), 'no-model', 'no-model 200'],
+        ];
+        for (const [result, code, diagnostic] of cases) {
+            const h = harness({ gets: [result] });
+            await h.line(configureListed());
+            await h.line(judge('j1'));
+            const want = { type: 'failed', id: 'j1', code };
+            if (code === 'rate-limited')
+                want.retryAfterS = 7;
+            assert.deepEqual(h.sent, [want], diagnostic);
+            assert.deepEqual(h.diagnostics, [['request-failed', diagnostic]], diagnostic);
+            assert.equal(h.requests.length, 0, diagnostic);
+        }
+    });
+
+    test('15e. the GET carries the same bearer as the POST, and none where a key may not be sent', async () => {
+        let h = harness({ lookup: { state: 'found', key: KEY } });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.equal(h.gets[0].bearer, KEY);
+        assert.equal(h.requests[0].bearer, KEY);
+        assert.deepEqual(h.lookups, [LOOPBACK]);
+
+        h = harness({ lookup: { state: 'found', key: KEY } });
+        await h.line(configureListed('http://10.0.0.5:8080/v1'));
+        await h.line(judge('j1'));
+        assert.deepEqual(h.lookups, []);
+        assert.equal(h.gets[0].bearer, null);
+        assert.equal(h.requests[0].bearer, null);
+
+        h = harness({ lookup: { state: 'unavailable' } });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.deepEqual(h.sent, [{ type: 'failed', id: 'j1', code: 'no-key' }]);
+        assert.equal(h.gets.length, 0, 'no list is read without the key it needs');
+    });
+
+    test('15f. one deadline covers the lookup, the GET, the POST and its retries', async () => {
+        let h = harness({ lookupAdvanceMs: 2000, gets: [{ advanceMs: 3000, result: models(LISTED) }],
+            posts: [{ advanceMs: 1000, result: FORMAT_400 }, { advanceMs: 1000, result: HINT_400 }] });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.equal(h.gets[0].timeoutMs, 8000);
+        assert.deepEqual(h.requests.map(r => r.timeoutMs), [5000, 4000, 3000]);
+        assert.equal(h.sent[0].type, 'verdict');
+
+        h = harness({ lookupAdvanceMs: 2000, gets: [{ advanceMs: 8000, result: models(LISTED) }] });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.equal(h.requests.length, 0);
+        assert.deepEqual(h.sent, [{ type: 'failed', id: 'j1', code: 'timeout' }]);
+
+        h = harness({ lookupAdvanceMs: 10000 });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        assert.equal(h.gets.length, 0);
+        assert.deepEqual(h.sent, [{ type: 'failed', id: 'j1', code: 'timeout' }]);
+    });
+
+    test('15g. a hint refused by one listed model stays off for that model only', async () => {
+        const h = harness({ gets: [models('model-a'), models('model-b'), models('model-a')], posts: [HINT_400] });
+        await h.line(configureListed());
+        await h.line(judge('j1'));
+        await h.line(judge('j2'));
+        await h.line(judge('j3'));
+        assert.deepEqual(h.requests.map(r => r.body), [
+            chatRequestBody('model-a', INVITE, BOTH),
+            chatRequestBody('model-a', INVITE, FORMAT_ONLY),
+            chatRequestBody('model-b', INVITE, BOTH),
+            chatRequestBody('model-a', INVITE, FORMAT_ONLY),
+        ]);
+        assert.deepEqual(h.sent.map(m => m.model), ['model-a', 'model-b', 'model-a']);
     });
 
     // Last on purpose: the tests in a describe run in order, so this sees every diagnostic above.
