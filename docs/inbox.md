@@ -41,3 +41,12 @@ Agents append findings here, tagged `for-product` or `for-architecture`. The own
   - "how would that change the existing folder structure in the repo?"
 - Open with the owner: approval of the design; whether to keep the `ai/` → `net/` rename; whether the live estimate runs at the heads-up or 15 minutes before it (product recommends 15 minutes before; D-047 records "at the heads-up" until the owner changes it); acceptance of extra Google requests after each screen unlock.
 - 2026-10-04, product answers to the resulting-design open points: (2) the terminal preview asks Google when the switch is on, like it asks the AI engine (R-20), and saves nothing; (3) a failed live ask keeps the rough estimate in force, the default only when there is none. Both are in the PRD addendum. Points 1 and 5–8 are design questions for the owner's session with the architect; point 4 (live ask timing) stays with the owner.
+
+## 2026-12-20 — for-architecture — `extension/app/aiQueue.js` crosses 500 lines after PG-23
+- 466 lines before PG-23, 511 after. The reviewer asked for a split along a responsibility (candidate: the pure exported helpers `isWaiting`, `aiStatusOf`, `aiProgressOf`, `withholdAnswers`, the retry and pause math into a sibling `app/` module). Deferred out of the PG-23 PR because the project has no written size rule and PG-22 edits the same file in parallel. Decide whether a rule is wanted and, if so, plan the split after both PRs land.
+
+## 2026-12-20 — for-architecture — D-054 "no ask can be made" vs §6.5 "engine down" for a client that is never ready
+- Under PG-23, controller test 14 pins that an AI client which is never `ready` shows no "AI unavailable" line for hours. D-054 rule (1) says the line shows when "no ask can be made"; §6.5 does not count a not-ready client as engine down, so the code matches the contract. Product and contract may disagree; one of them should give.
+
+## 2026-12-20 — for-architecture — `tests/unit/budget.test.js:67` judge timing test is flaky under load
+- "judge over 2 000 events takes under 20 ms at its fastest" measured 20.235 ms once in 17 reruns during PG-23, with the full suite in parallel. Different test from the 2026-10-02 invite-budget entry; same class of problem.
