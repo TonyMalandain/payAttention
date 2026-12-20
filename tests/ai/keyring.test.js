@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createAiSession, startAiHelper, throwawayKey } from './session.js';
 import { startFakeEngine } from './fakeEngine.js';
+import { AI_PROTOCOL_VERSION } from '../../extension/core/aiProtocol.js';
 
 const MISSING = ['gjs', 'dbus-daemon', 'gnome-keyring-daemon']
     .filter(p => spawnSync('sh', ['-c', `command -v ${p}`]).status !== 0);
@@ -27,7 +28,7 @@ describe('AI helper key path', { skip: SKIP }, () => {
     async function probeWith(env, endpoint, options) {
         const h = startAiHelper(env, [], options);
         helpers.push(h);
-        assert.deepEqual(await h.nextMessage(5000), { type: 'hello', protocol: 1 });
+        assert.deepEqual(await h.nextMessage(5000), { type: 'hello', protocol: AI_PROTOCOL_VERSION });
         h.configure(endpoint);
         h.send({ type: 'probe', id: 'k1' });
         const reply = await h.nextMessage(15000);

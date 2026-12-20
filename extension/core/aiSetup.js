@@ -4,12 +4,14 @@
 // What the Verdicts settings tell the owner about AI mode: the warning, where an
 // address sends the invite, what a key status or a key means, and what a Test
 // connection run means (interfaces.md §6.9). Every text is a constant: no address,
-// model, key or engine reply is ever put into one.
+// key or engine reply is ever put into one. The one exception is the Test connection
+// yes, which names the model the engine used, passed through cleanText and shown as
+// plain text, never markup (it is text from the engine).
 import {
-    aiEngine, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, normaliseModel, isSendableKey,
+    aiEngine, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, isSendableKey,
 } from './aiEngine.js';
 import {
-    AI_PROTOCOL_VERSION, AI_FAILURE_CODES, formatAiShellMessage, parseAiHelperLine,
+    AI_PROTOCOL_VERSION, AI_FAILURE_CODES, formatAiShellMessage, parseAiHelperLine, cleanText,
 } from './aiProtocol.js';
 
 /** The spec's warning, verbatim (PRD addendum 2026-09-27, D-020, D-030). */
@@ -32,6 +34,9 @@ export const KEY_SAVE_FAILED = 'Could not save the key: the keyring refused it o
 /** Shown when the keyring refused or could not be reached while removing a key. */
 export const KEY_REMOVE_FAILED = 'Could not remove the key: the keyring refused or could not be reached.';
 
+/** The help row under the Model field (PRD, Addendum 2026-12-20, part A). */
+export const MODEL_HELP = 'Leave empty to use the first model your engine lists, which is the loaded one on an engine that runs one model. Enter a model to choose one yourself.';
+
 /** The Test connection result before any run, and again after the settings it tested change. */
 export const NOT_TESTED = 'Not tested yet.';
 /** The Test connection result while a run is in flight. */
@@ -49,6 +54,8 @@ export const FAILURE_TEXT = Object.freeze({
     'bad-request': 'No: the AI helper refused the test request. Reinstall payAttention.',
     'no-key': 'No: the saved key could not be read, because your keyring is locked or unreachable. Unlock it and try again.',
     'config': 'No: the engine refused the request. Check the address and the model name.',
+    'no-model': 'No: the engine did not list a model. Enter a model name.',
+    'out-of-tokens': 'No: the model ran out of room before answering.',
 });
 
 /**
@@ -58,10 +65,9 @@ export const FAILURE_TEXT = Object.freeze({
 
 const result = (ok, text) => Object.freeze({ ok, text });
 
-const YES = result(true, 'Yes: the engine answered.');
 const HELPER_BROKEN = result(false, 'No: the AI helper did not run correctly. Reinstall payAttention.');
 const NO_ADDRESS = result(false, 'No: enter a usable address first.');
-const NO_MODEL = result(false, 'No: enter a model name first.');
+const UNUSABLE_MODEL = result(false, 'No: this model name cannot be used. Enter another one, or leave the field empty.');
 const FAILURE_RESULTS = Object.freeze(Object.fromEntries(AI_FAILURE_CODES.map(c => [c, result(false, FAILURE_TEXT[c])])));
 const STOPPED = Object.freeze({
     'spawn-failed': result(false, 'No: the AI helper could not be started. Check that gjs is installed.'),
@@ -71,7 +77,7 @@ const STOPPED = Object.freeze({
 
 const MODE_TEXT = Object.freeze({
     rules: 'The rules decide. Nothing is sent anywhere.',
-    notSetUp: 'AI is not set up yet: enter a usable address and a model below. Until then the rules decide.',
+    notSetUp: 'AI is not set up yet: enter a usable address below. Until then the rules decide.',
     ai: 'The AI engine decides every meeting you can attend. If it cannot be reached, the rules decide.',
 });
 
@@ -188,9 +194,11 @@ export function checkKey(text) {
 export function probeInput(address, model) {
     if (!isUsableEndpoint(address))
         return Object.freeze({ ok: false, result: NO_ADDRESS });
-    if (normaliseModel(model) === null)
-        return Object.freeze({ ok: false, result: NO_MODEL });
     const engine = aiEngine({ verdictSource: 'ai', aiEndpoint: address, aiModel: model });
+    // An empty model is FIRST_LISTED_MODEL and tested as such; only a stored name that is too long or holds a
+    // control character (possible only from outside Settings) is refused.
+    if (engine === null)
+        return Object.freeze({ ok: false, result: UNUSABLE_MODEL });
     const input = formatAiShellMessage({
         type: 'configure', protocol: AI_PROTOCOL_VERSION,
         endpoint: engine.endpoint, model: engine.model, timeoutMs: engine.timeoutMs,
@@ -216,7 +224,7 @@ export function probeResultFromLines(lines) {
     if (!second.ok || second.message.id !== PROBE_ID)
         return HELPER_BROKEN;
     if (second.message.type === 'verdict')
-        return YES;
+        return result(true, `Yes: the engine answered, using model ${cleanText(second.message.model)}.`);
     if (second.message.type === 'failed')
         return FAILURE_RESULTS[second.message.code];
     return HELPER_BROKEN;

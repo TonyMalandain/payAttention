@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Tony Malandain
 
-// One HTTP POST to the engine (ADR-0007, interfaces.md §6.7): one deadline for
-// connect, send and the whole body read, a cap on the body, and no redirects.
-// The only code in the extension that opens a socket.
+// One HTTP request to the engine, a POST or a GET (ADR-0007, interfaces.md §6.7):
+// one deadline for connect, send and the whole body read, a cap on the body, and
+// no redirects. The only code in the extension that opens a socket.
 import Soup from 'gi://Soup?version=3.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -60,17 +60,44 @@ export class HttpTransport {
      * connect, send and the whole body read.
      *
      * @param {import('./service.js').ChatPost} request
-     * @returns {Promise<import('./service.js').PostResult>}
+     * @returns {Promise<import('./service.js').HttpResult>}
      * @throws {TypeError} (synchronously) when bearer is not null and mayCarryKey(url) is false,
      *         or timeoutMs is not an integer >= 1
      */
     post(request) {
         const { url, body, bearer, timeoutMs } = request;
+        return this._request('POST', url, body, bearer, timeoutMs);
+    }
+
+    /**
+     * GET request.url with no body, under exactly post's rules: the bearer only when not null, no redirects,
+     * one deadline, the body cap.
+     *
+     * @param {import('./service.js').ModelsGet} request
+     * @returns {Promise<import('./service.js').HttpResult>}
+     * @throws {TypeError} (synchronously) as post
+     */
+    get(request) {
+        const { url, bearer, timeoutMs } = request;
+        return this._request('GET', url, null, bearer, timeoutMs);
+    }
+
+    /**
+     * The one request path: every request, whatever its method, goes through the key check, the deadline,
+     * the body cap and NO_REDIRECT here, so a key can never take a path that skips the check.
+     *
+     * @param {string} method
+     * @param {string} url
+     * @param {string|null} body sent as application/json; null sends no body
+     * @param {string|null} bearer
+     * @param {number} timeoutMs
+     */
+    _request(method, url, body, bearer, timeoutMs) {
         // Checked again at the network boundary: a key never goes over plain http to a non-loopback host.
         if (bearer !== null && !mayCarryKey(url))
-            throw new TypeError('HttpTransport.post: a key may not be sent to this endpoint');
+            throw new TypeError('HttpTransport: a key may not be sent to this endpoint');
         if (!Number.isInteger(timeoutMs) || timeoutMs < 1)
-            throw new TypeError('HttpTransport.post: timeoutMs must be an integer >= 1');
+            throw new TypeError('HttpTransport: timeoutMs must be an integer >= 1');
 
         return new Promise((resolve, reject) => {
             const cancellable = new Gio.Cancellable();
@@ -102,9 +129,10 @@ export class HttpTransport {
             };
 
             try {
-                const msg = Soup.Message.new('POST', url);
+                const msg = Soup.Message.new(method, url);
                 msg.set_flags(Soup.MessageFlags.NO_REDIRECT);
-                msg.set_request_body_from_bytes('application/json', new GLib.Bytes(new TextEncoder().encode(body)));
+                if (body !== null)
+                    msg.set_request_body_from_bytes('application/json', new GLib.Bytes(new TextEncoder().encode(body)));
                 if (bearer !== null)
                     msg.request_headers.append('Authorization', `Bearer ${bearer}`);
 

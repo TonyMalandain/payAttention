@@ -166,6 +166,8 @@ describe('preview report: text', () => {
         assert.equal(lines(input({ settings: { ...AI_SETTINGS, aiEndpoint: '' } }))[1],
             'Verdicts from: the rules (AI mode is on, but its address or model cannot be used)');
         assert.equal(lines(input({ settings: AI_SETTINGS }))[1], 'Verdicts from: AI, model test-model, on this computer');
+        assert.equal(lines(input({ settings: { ...AI_SETTINGS, aiModel: '' } }))[1],
+            'Verdicts from: AI, the first model the engine lists, on this computer');
         assert.equal(lines(input({ settings: { ...AI_SETTINGS, aiEndpoint: 'http://192.168.1.5:11434/v1' } }))[1],
             'Verdicts from: AI, model test-model, on your local network: invites leave your computer');
         assert.equal(lines(input({ settings: { ...AI_SETTINGS, aiEndpoint: 'https://api.example.test/v1' } }))[1],

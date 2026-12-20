@@ -185,11 +185,11 @@ class AiHelperProcess {
     }
 
     /** The only way a test names an engine: a loopback address, never a real one. */
-    configure(endpoint, timeoutMs = 10000) {
+    configure(endpoint, timeoutMs = 10000, model = TEST_MODEL) {
         if (!LOOPBACK_ENGINE.test(endpoint))
             throw new Error(`test engines must be on 127.0.0.1, got ${endpoint}`);
         this._child.stdin.write(formatAiShellMessage({
-            type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model: TEST_MODEL, timeoutMs,
+            type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model, timeoutMs,
         }));
     }
 

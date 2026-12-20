@@ -20,7 +20,8 @@ import {
 import { INVITE_FIELDS } from './core/aiProtocol.js';
 import { HELPER_ENV_UNSET } from './core/protocol.js';
 import {
-    AI_WARNING, VERDICT_SOURCES, KEY_SAVE_FAILED, KEY_REMOVE_FAILED, NOT_TESTED, TESTING, describeMode, describeEndpoint, describeKey, checkKey,
+    AI_WARNING, VERDICT_SOURCES, KEY_SAVE_FAILED, KEY_REMOVE_FAILED, NOT_TESTED, TESTING, MODEL_HELP,
+    describeMode, describeEndpoint, describeKey, checkKey,
     probeInput, probeResultFromLines, probeResultWhenStopped,
 } from './core/aiSetup.js';
 
@@ -299,13 +300,18 @@ function verdictsPage(settings, helperPath, cancellable) {
     const modelRow = new Adw.EntryRow({
         name: 'payattention-ai-model', title: 'Model', show_apply_button: true, text: settings.get_string('ai-model'),
     });
+    // Adw.EntryRow has no subtitle, so the help is its own row.
+    const modelHelpRow = new Adw.ActionRow({ name: 'payattention-ai-model-help', title: MODEL_HELP, title_lines: 0, use_markup: false });
     const keyRow = new Adw.PasswordEntryRow({ name: 'payattention-ai-key', title: 'API key for this address', show_apply_button: true });
     const keyStatusRow = new Adw.ActionRow({ name: 'payattention-ai-key-status', title: 'Saved key' });
     const removeButton = new Gtk.Button({ name: 'payattention-ai-key-remove', label: 'Remove', valign: Gtk.Align.CENTER });
     keyStatusRow.add_suffix(removeButton);
     const testRow = new Adw.ButtonRow({ name: 'payattention-ai-test', title: 'Test connection' });
-    const testResultRow = new Adw.ActionRow({ name: 'payattention-ai-test-result', title: 'Connection', subtitle: NOT_TESTED });
-    for (const row of [fields, endpointRow, whereRow, modelRow, keyRow, keyStatusRow, testRow, testResultRow])
+    // Plain text, never markup: a Yes names the model the engine used, which is text from the engine.
+    const testResultRow = new Adw.ActionRow({
+        name: 'payattention-ai-test-result', title: 'Connection', subtitle: NOT_TESTED, use_markup: false,
+    });
+    for (const row of [fields, endpointRow, whereRow, modelRow, modelHelpRow, keyRow, keyStatusRow, testRow, testResultRow])
         engine.add(row);
     page.add(engine);
 
@@ -455,7 +461,14 @@ function verdictsPage(settings, helperPath, cancellable) {
         endpointRow.remove_css_class('error');
         refresh();
     });
-    settings.connect('changed::ai-model', refresh);
+    settings.connect('changed::ai-model', () => {
+        // Follow a change made outside this window; one made here already shows the stored text.
+        const model = settings.get_string('ai-model');
+        if (modelRow.text !== model)
+            modelRow.text = model;
+        modelRow.remove_css_class('error');
+        refresh();
+    });
 
     refresh();
     return page;

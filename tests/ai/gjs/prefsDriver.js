@@ -247,6 +247,13 @@ const SCENARIOS = {
             selected: mode.selected,
             modeSubtitle: mode.subtitle,
             testResult: find(window, 'payattention-ai-test-result').subtitle,
+            testResultMarkup: find(window, 'payattention-ai-test-result').use_markup,
+            modelHelp: {
+                title: find(window, 'payattention-ai-model-help').title,
+                titleLines: find(window, 'payattention-ai-model-help').title_lines,
+                useMarkup: find(window, 'payattention-ai-model-help').use_markup,
+                afterModel: find(window, 'payattention-ai-model').get_next_sibling()?.get_name() ?? null,
+            },
             titles: Object.fromEntries(['payattention-ai-endpoint', 'payattention-ai-model', 'payattention-ai-key',
                 'payattention-ai-key-status', 'payattention-ai-test', 'payattention-ai-test-result']
                 .map(n => [n, find(window, n).title])),
@@ -475,11 +482,43 @@ const SCENARIOS = {
 
         apply(endpointRow, closedEndpoint);
         step({ closed: await pressTest(window) });
-
-        apply(modelRow, '');
-        const noModel = await pressTest(window);
-        step({ noModel: { ...noModel, children: aiChildren().length } });
         step({ childrenAtEnd: aiChildren().length });
+    },
+
+    // Test connection with an empty Model field: the first listed model, no model listed, a reply cut off.
+    'probe-empty-model': async (Prefs, [endpoint]) => {
+        checkLoopback(endpoint);
+        const window = await openWindow(Prefs);
+        const settings = window._settings;
+        apply(find(window, 'payattention-ai-endpoint'), endpoint);
+        apply(find(window, 'payattention-ai-model'), '');
+        step({ emptyModel: { stored: settings.get_string('ai-model'),
+            testSensitive: find(window, 'payattention-ai-test').get_sensitive() } });
+        step({ listed: await pressTest(window) });
+        step({ noneListed: await pressTest(window) });
+        step({ cutOff: await pressTest(window) });
+    },
+
+    // A change of ai-model made outside the window: the Model row follows, and the test result resets (PG-9).
+    'model-change': async (Prefs, [endpoint]) => {
+        checkLoopback(endpoint);
+        const window = await openWindow(Prefs);
+        const settings = window._settings;
+        const outside = new Gio.Settings({ schema_id: settings.schema_id });
+        const modelRow = find(window, 'payattention-ai-model');
+        apply(find(window, 'payattention-ai-endpoint'), endpoint);
+        apply(modelRow, 'test-model');
+        const tested = await pressTest(window);
+        apply(modelRow, 'm'.repeat(201));
+        const typedRed = modelRow.has_css_class('error');
+        outside.set_string('ai-model', 'other');
+        step({
+            outsideModel: {
+                tested: tested.text, typedRed, text: modelRow.text, red: modelRow.has_css_class('error'),
+                result: find(window, 'payattention-ai-test-result').subtitle,
+                testSensitive: find(window, 'payattention-ai-test').get_sensitive(),
+            },
+        });
     },
 
     // Prefs installed without its ai/ directory: the helper cannot run.

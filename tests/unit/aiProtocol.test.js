@@ -197,13 +197,18 @@ describe('validateInvite', () => {
 
 // ---- Part 2: the messages (interfaces.md §6.6). Exactly their keys, both directions.
 
-const CONFIGURE = { type: 'configure', protocol: 1, endpoint: 'http://127.0.0.1:11434/v1', model: 'm', timeoutMs: 90000 };
+const CONFIGURE = { type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint: 'http://127.0.0.1:11434/v1', model: 'm', timeoutMs: 90000 };
 const fails = (code, field) => (field === undefined ? { ok: false, code } : { ok: false, code, field });
 
 describe('shell → helper: configure', () => {
     test('the default endpoint is ok', () => {
         assert.deepEqual(validateAiShellMessage(CONFIGURE), { ok: true, message: CONFIGURE });
-        assert.equal(AI_PROTOCOL_VERSION, 1);
+        assert.equal(AI_PROTOCOL_VERSION, 2);
+    });
+
+    test('an empty model is the first model the engine lists (version 2, D-052)', () => {
+        const m = { ...CONFIGURE, model: '' };
+        assert.deepEqual(validateAiShellMessage(m), { ok: true, message: m });
     });
 
     const bad = [
@@ -212,7 +217,7 @@ describe('shell → helper: configure', () => {
         ['timeoutMs 999', { timeoutMs: 999 }, 'timeoutMs'],
         ['timeoutMs 120001', { timeoutMs: 120001 }, 'timeoutMs'],
         ['timeoutMs 1.5', { timeoutMs: 1000.5 }, 'timeoutMs'],
-        ['an empty model', { model: '' }, 'model'],
+        ['a blank model', { model: ' ' }, 'model'],
         ['an untrimmed model', { model: ' m' }, 'model'],
         ['an extra key: the API key never travels here', { key: MARKER }, 'key'],
     ];
@@ -224,8 +229,9 @@ describe('shell → helper: configure', () => {
         });
     }
 
-    test('another protocol → protocol-mismatch', () => {
-        assert.deepEqual(validateAiShellMessage({ ...CONFIGURE, protocol: 2 }), fails('protocol-mismatch'));
+    test('another protocol, the old version 1 included → protocol-mismatch', () => {
+        assert.deepEqual(validateAiShellMessage({ ...CONFIGURE, protocol: 1 }), fails('protocol-mismatch'));
+        assert.deepEqual(validateAiShellMessage({ ...CONFIGURE, protocol: 3 }), fails('protocol-mismatch'));
     });
 
     test('limits 1000 and 120000 are ok', () => {
@@ -269,14 +275,20 @@ describe('shell → helper: judge and probe', () => {
 
 describe('helper → shell', () => {
     test('hello', () => {
-        assert.equal(validateAiHelperMessage({ type: 'hello', protocol: 1 }).ok, true);
-        assert.deepEqual(validateAiHelperMessage({ type: 'hello', protocol: 2 }), fails('protocol-mismatch'));
-        assert.deepEqual(validateAiHelperMessage({ type: 'hello', protocol: 1, x: 1 }), fails('protocol-mismatch'));
+        assert.equal(validateAiHelperMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION }).ok, true);
+        assert.deepEqual(validateAiHelperMessage({ type: 'hello', protocol: 1 }), fails('protocol-mismatch'));
+        assert.deepEqual(validateAiHelperMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION, x: 1 }),
+            fails('protocol-mismatch'));
     });
 
     test('verdict is ok', () => {
-        const m = { type: 'verdict', id: 'a', verdict: 'ignore', reason: 'a hold' };
+        const m = { type: 'verdict', id: 'a', verdict: 'ignore', reason: 'a hold', model: 'gpt-oss-20b' };
         assert.deepEqual(validateAiHelperMessage(m), { ok: true, message: m });
+    });
+
+    test('a verdict without its model → invalid-verdict at model', () => {
+        assert.deepEqual(validateAiHelperMessage({ type: 'verdict', id: 'a', verdict: 'must', reason: 'r' }),
+            fails('invalid-verdict', 'model'));
     });
 
     const badVerdicts = [
@@ -285,10 +297,13 @@ describe('helper → shell', () => {
         ["'MUST'", { verdict: 'MUST' }, 'verdict'],
         ['an extra key', { joinUrl: MARKER }, 'joinUrl'],
         ['a bad id', { id: 'a b' }, 'id'],
+        ['an empty model: a verdict always names its model', { model: '' }, 'model'],
+        ['a model with a control character', { model: 'm\u0007' + MARKER }, 'model'],
+        ['a 201-character model', { model: 'm'.repeat(201) }, 'model'],
     ];
     for (const [name, over, field] of badVerdicts) {
         test(`verdict with ${name} → invalid-verdict at ${field}`, () => {
-            const r = validateAiHelperMessage({ type: 'verdict', id: 'a', verdict: 'must', reason: 'r', ...over });
+            const r = validateAiHelperMessage({ type: 'verdict', id: 'a', verdict: 'must', reason: 'r', model: 'm', ...over });
             assert.deepEqual(r, fails('invalid-verdict', field));
             assert.ok(!JSON.stringify(r).includes(MARKER));
         });
@@ -318,7 +333,9 @@ describe('helper → shell', () => {
 
     test('AI_FAILURE_CODES is frozen', () => {
         assert.ok(Object.isFrozen(AI_FAILURE_CODES));
-        assert.equal(AI_FAILURE_CODES.length, 10);
+        assert.equal(AI_FAILURE_CODES.length, 12);
+        assert.ok(AI_FAILURE_CODES.includes('no-model'));
+        assert.ok(AI_FAILURE_CODES.includes('out-of-tokens'));
     });
 });
 
@@ -328,7 +345,7 @@ describe('lines', () => {
             assert.deepEqual(validateAiShellMessage(v), fails('bad-message'));
             assert.deepEqual(validateAiHelperMessage(v), fails('bad-message'));
         }
-        assert.deepEqual(validateAiShellMessage({ type: 'hello', protocol: 1 }), fails('unknown-type'));
+        assert.deepEqual(validateAiShellMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION }), fails('unknown-type'));
         assert.deepEqual(validateAiHelperMessage({ type: 'judge', id: 'a' }), fails('unknown-type'));
     });
 
@@ -341,13 +358,13 @@ describe('lines', () => {
     });
 
     test('a line with its newline parses', () => {
-        assert.equal(parseAiHelperLine('{"type":"hello","protocol":1}\r\n').ok, true);
+        assert.equal(parseAiHelperLine(`{"type":"hello","protocol":${AI_PROTOCOL_VERSION}}\r\n`).ok, true);
     });
 
     test('format throws TypeError naming the code and path, never the value', () => {
         assert.throws(() => formatAiShellMessage({ ...CONFIGURE, key: MARKER }), e =>
             e instanceof TypeError && /invalid-configure/.test(e.message) && /key/.test(e.message) && !e.message.includes(MARKER));
-        assert.throws(() => formatAiHelperMessage({ type: 'verdict', id: 'a', verdict: 'must', reason: MARKER + '\n' }), e =>
+        assert.throws(() => formatAiHelperMessage({ type: 'verdict', id: 'a', verdict: 'must', reason: MARKER + '\n', model: 'm' }), e =>
             e instanceof TypeError && /invalid-verdict/.test(e.message) && /reason/.test(e.message) && !e.message.includes(MARKER));
     });
 
@@ -358,7 +375,8 @@ describe('lines', () => {
             assert.ok(line.endsWith('\n'));
             assert.deepEqual(parseAiShellLine(line), { ok: true, message: m });
         }
-        const helper = [{ type: 'hello', protocol: 1 }, { type: 'verdict', id: 'a', verdict: 'must', reason: 'r' },
+        const helper = [{ type: 'hello', protocol: AI_PROTOCOL_VERSION },
+            { type: 'verdict', id: 'a', verdict: 'must', reason: 'r', model: 'm' },
             { type: 'failed', id: 'a', code: 'rate-limited', retryAfterS: 5 }];
         for (const m of helper)
             assert.deepEqual(parseAiHelperLine(formatAiHelperMessage(m)), { ok: true, message: m });

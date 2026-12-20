@@ -8,12 +8,17 @@ import https from 'node:https';
 
 const DEFAULT_CONTENT = '{"verdict":"must","reason":"fake engine"}';
 
-/** A 200 body in the OpenAI Chat Completions shape with the given content. */
-export function chatEnvelope(content) {
+/** A 200 body in the OpenAI Chat Completions shape with the given content and finish reason. */
+export function chatEnvelope(content, finishReason = 'stop') {
     return JSON.stringify({
         id: 'chatcmpl-fake', object: 'chat.completion', model: 'fake',
-        choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+        choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
     });
+}
+
+/** A 200 body in the OpenAI models-list shape, listing the given ids in order. */
+export function modelsEnvelope(ids) {
+    return JSON.stringify({ object: 'list', data: ids.map(id => ({ id, object: 'model', created: 0, owned_by: 'fake' })) });
 }
 
 /**
