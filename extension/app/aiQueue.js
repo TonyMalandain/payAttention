@@ -13,6 +13,8 @@ export const ASK_RETRY_FIRST_MS = 60_000;
 export const ASK_RETRY_MAX_MS = 1_800_000;
 /** The failure codes that mean the engine could not be reached (§6.5). Frozen. */
 export const ENGINE_UNREACHABLE_CODES = Object.freeze(['network', 'timeout', 'tls', 'server']);
+/** Failure codes that mean the engine replied, but the reply could not be used (§6.5). Frozen. */
+export const ENGINE_REPLIED_CODES = Object.freeze(['bad-reply']);
 /** Engine pause after an unreachable failure: the first, and the cap (D-031, constraints.md). */
 export const UNREACHABLE_PAUSE_FIRST_MS = 30_000;
 export const UNREACHABLE_PAUSE_MAX_MS = 90_000;
@@ -88,21 +90,22 @@ export function isWaiting(j, cutoffMs, now) {
 }
 
 /**
- * §6.5 "Status for the View".
+ * §6.5 "Status for the View" (D-054): it follows the engine's latest ask, never one
+ * meeting's own failure, so no meeting's retry can hold the line on.
  *
- * @param {{hasEngine:boolean, engineDown:boolean, failedKeys:ReadonlySet<string>}} failure
+ * @param {{hasEngine:boolean, engineDown:boolean, latestAskFailed:boolean}} failure
  * @param {ReadonlyArray<import('../core/types.js').JudgedOccurrence>} judged
  * @param {number} cutoffMs
  * @param {number} now
- * @returns {'off'|'ok'|'unavailable'} 'off' without an engine; 'unavailable' when a waiting
- *   meeting is decided by the rules because of a failure; else 'ok'
+ * @returns {'off'|'ok'|'unavailable'} 'off' without an engine; 'unavailable' when a meeting
+ *   is waiting and the engine is down or the latest ask failed; else 'ok'
  */
 export function aiStatusOf(failure, judged, cutoffMs, now) {
     if (!failure.hasEngine)
         return 'off';
-    const failing = judged.some(j => isWaiting(j, cutoffMs, now) &&
-        (failure.engineDown || failure.failedKeys.has(j.key)));
-    return failing ? 'unavailable' : 'ok';
+    if (!failure.engineDown && !failure.latestAskFailed)
+        return 'ok';
+    return judged.some(j => isWaiting(j, cutoffMs, now)) ? 'unavailable' : 'ok';
 }
 
 /**
@@ -202,7 +205,11 @@ export class AiQueue {
         this._lostStreak = new Map();
         this._failedKeys = new Set();
         this._failedKeysChanged = false;
+        /** §6.5 "early re-ask": failed keys picked without waiting for their retry, granted by another key's verdict. */
+        this._earlyReaskDue = new Set();
         this._engineDown = false;
+        /** §6.5 "latest ask failed": the most recent settled ask ended in anything but a verdict. */
+        this._latestAskFailed = false;
         this._pausedUntil = 0;
         this._enginePauseMs = null;
         this._budget = new RequestBudget();
@@ -240,11 +247,13 @@ export class AiQueue {
         this._inFlight = null;
         this._retry.clear();
         this._lostStreak.clear();
+        this._earlyReaskDue.clear();
         if (this._failedKeys.size > 0) {
             this._failedKeys.clear();
             this._failedKeysChanged = true;
         }
         this._engineDown = false;
+        this._latestAskFailed = false;
         this._pausedUntil = 0;
         this._enginePauseMs = null;
         this._logged.clear();
@@ -328,7 +337,7 @@ export class AiQueue {
             return;
 
         const j = judged.find(x => isWaiting(x, cutoffMs, now) &&
-            !(this._retry.get(x.key)?.retryAt > now));
+            (this._earlyReaskDue.has(x.key) || !(this._retry.get(x.key)?.retryAt > now)));
         if (j === undefined)
             return;
         if (!client.ready)
@@ -370,11 +379,17 @@ export class AiQueue {
             this._writeAnswers(this._answers);
             this._lostStreak.delete(token.key);
             this._engineDown = false;
+            this._latestAskFailed = false;
             this._removeFailed(token.key);
             this._retry.delete(token.key);
             this._enginePauseMs = null;
+            // After the key's own removal, so a verdict never grants its own key.
+            this._earlyReaskDue.delete(token.key);
+            for (const k of this._failedKeys)
+                this._earlyReaskDue.add(k);
             return;
         }
+        this._latestAskFailed = true;
         if (outcome.type === 'lost') {
             this._logOnce('lost', () => console.warn('payattention: ai-helper-lost'));
             this._engineDown = true;
@@ -413,7 +428,7 @@ export class AiQueue {
                 ? RATE_LIMIT_PAUSE_MS
                 : Math.min(outcome.retryAfterS * 1000, ENGINE_REFUSED_PAUSE_MS);
             this._pausedUntil = Math.max(this._pausedUntil, now + pause);
-        } else if (code === 'bad-reply') {
+        } else if (ENGINE_REPLIED_CODES.includes(code)) {
             // The engine did reply.
             this._engineDown = false;
             this._advanceRetry(token.key, now);
@@ -452,7 +467,7 @@ export class AiQueue {
     _update(now) {
         if (this._destroyed)
             return;
-        const status = aiStatusOf({ hasEngine: this._engine !== null, engineDown: this._engineDown, failedKeys: this._failedKeys },
+        const status = aiStatusOf({ hasEngine: this._engine !== null, engineDown: this._engineDown, latestAskFailed: this._latestAskFailed },
             this._lastJudged, this._lastCutoffMs, now);
         const failedKeys = this._failedKeysChanged ? new Set(this._failedKeys) : this._state.failedKeys;
         const s = this._state;
