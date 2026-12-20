@@ -27,6 +27,12 @@ const INVITE = {
 const envelope = content => JSON.stringify({ choices: [{ message: { content } }] });
 const VERDICT = { ok: true, status: 200, retryAfter: null, body: envelope(JSON.stringify({ verdict: 'must', reason: REASON })) };
 const FORMAT_400 = { ok: true, status: 400, retryAfter: null, body: '{"error":{"message":"response_format is not supported"}}' };
+const HINT_400 = { ok: true, status: 400, retryAfter: null,
+    body: '{"error":{"message":"Unsupported parameter: \'reasoning_effort\' is not supported with this model."}}' };
+const BOTH = Object.freeze({ responseFormat: true, thinkingHint: true });
+const FORMAT_ONLY = Object.freeze({ responseFormat: true, thinkingHint: false });
+const HINT_ONLY = Object.freeze({ responseFormat: false, thinkingHint: true });
+const NEITHER = Object.freeze({ responseFormat: false, thinkingHint: false });
 
 const configure = (endpoint = LOOPBACK, timeoutMs = 10000) =>
     JSON.stringify({ type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model: MODEL, timeoutMs });
@@ -94,7 +100,7 @@ describe('AiService', () => {
         await h.line(probe('p1'));
         assert.equal(h.requests.length, 1);
         assert.equal(h.requests[0].url, chatUrl(LOOPBACK));
-        assert.equal(h.requests[0].body, chatRequestBody(MODEL, PROBE_INVITE, true));
+        assert.equal(h.requests[0].body, chatRequestBody(MODEL, PROBE_INVITE, BOTH));
         assert.equal(h.requests[0].timeoutMs, 10000);
         assert.deepEqual(h.sent, [{ type: 'verdict', id: 'p1', verdict: 'must', reason: REASON, model: MODEL }]);
     });
@@ -192,17 +198,42 @@ describe('AiService', () => {
         await h.line(configure());
         await h.line(judge('j1'));
         assert.equal(h.requests.length, 2);
-        assert.equal(h.requests[0].body, chatRequestBody(MODEL, INVITE, true));
-        assert.equal(h.requests[1].body, chatRequestBody(MODEL, INVITE, false));
+        assert.equal(h.requests[0].body, chatRequestBody(MODEL, INVITE, BOTH));
+        assert.equal(h.requests[1].body, chatRequestBody(MODEL, INVITE, HINT_ONLY));
         assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON, model: MODEL }]);
         await h.line(judge('j2'));
-        assert.equal(h.requests[2].body, chatRequestBody(MODEL, INVITE, false));
+        assert.equal(h.requests[2].body, chatRequestBody(MODEL, INVITE, HINT_ONLY));
 
         const plain = harness({ posts: [{ ok: true, status: 400, retryAfter: null, body: '{"error":"bad model"}' }] });
         await plain.line(configure());
         await plain.line(judge('j1'));
         assert.equal(plain.requests.length, 1);
         assert.deepEqual(plain.sent, [{ type: 'failed', id: 'j1', code: 'config' }]);
+    });
+
+    test('9b. a 400 naming reasoning_effort retries once without it, and it stays off for that model', async () => {
+        const h = harness({ posts: [HINT_400] });
+        await h.line(configure());
+        await h.line(judge('j1'));
+        assert.equal(h.requests.length, 2);
+        assert.equal(h.requests[0].body, chatRequestBody(MODEL, INVITE, BOTH));
+        assert.equal(h.requests[1].body, chatRequestBody(MODEL, INVITE, FORMAT_ONLY));
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON, model: MODEL }]);
+        await h.line(judge('j2'));
+        assert.equal(h.requests.length, 3);
+        assert.equal(h.requests[2].body, chatRequestBody(MODEL, INVITE, FORMAT_ONLY));
+    });
+
+    test('9c. an engine refusing the format and then the hint: three posts, the third with neither', async () => {
+        const h = harness({ posts: [FORMAT_400, HINT_400] });
+        await h.line(configure());
+        await h.line(judge('j1'));
+        assert.deepEqual(h.requests.map(r => r.body), [
+            chatRequestBody(MODEL, INVITE, BOTH),
+            chatRequestBody(MODEL, INVITE, HINT_ONLY),
+            chatRequestBody(MODEL, INVITE, NEITHER),
+        ]);
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON, model: MODEL }]);
     });
 
     test('10. one deadline covers the lookup, the request and the retry', async () => {
@@ -222,6 +253,19 @@ describe('AiService', () => {
         await h.line(configure());
         await h.line(judge('j1'));
         assert.equal(h.requests[0].timeoutMs, 6000);
+
+        // Both retries share it too.
+        h = harness({ posts: [{ advanceMs: 4000, result: FORMAT_400 }, { advanceMs: 5000, result: HINT_400 }] });
+        await h.line(configure());
+        await h.line(judge('j1'));
+        assert.deepEqual(h.requests.map(r => r.timeoutMs), [10000, 6000, 1000]);
+        assert.equal(h.sent[0].type, 'verdict');
+
+        h = harness({ posts: [{ advanceMs: 4000, result: FORMAT_400 }, { advanceMs: 6000, result: HINT_400 }] });
+        await h.line(configure());
+        await h.line(judge('j1'));
+        assert.equal(h.requests.length, 2);
+        assert.deepEqual(h.sent, [{ type: 'failed', id: 'j1', code: 'timeout' }]);
     });
 
     test('11. requests run one at a time, in arrival order', async () => {

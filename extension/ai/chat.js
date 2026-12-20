@@ -9,10 +9,18 @@ import { isSendableKey } from '../core/aiEngine.js';
 
 export { MAX_KEY_LENGTH } from '../core/aiEngine.js';
 
-/** max_tokens in every request (interfaces §6.7). */
-export const MAX_TOKENS = 400;
+/** max_tokens in every request (interfaces §6.7, D-053). */
+export const MAX_TOKENS = 2000;
+/** The value of reasoning_effort when the thinking hint is sent (D-053). */
+export const THINKING_HINT_EFFORT = 'low';
+
+/**
+ * @typedef {{responseFormat:boolean, thinkingHint:boolean}} ChatOptions  which optional fields a request carries
+ */
 
 const MAX_RETRY_AFTER_S = 86400;
+// A hint refusal in any engine's words: OpenAI names reasoning_effort, Ollama says "does not support thinking".
+const HINT_REFUSAL = /reasoning|think/i;
 const RETRY_AFTER_SECONDS = /^\s*\d{1,9}\s*$/;
 
 /**
@@ -25,17 +33,17 @@ export function chatUrl(endpoint) {
 
 /**
  * The request body, keys in this order: model, messages, temperature, max_tokens,
- * then response_format only when withResponseFormat.
+ * then reasoning_effort only when options.thinkingHint, then response_format only when options.responseFormat.
  * messages = [{role:'system', content: SYSTEM_PROMPT}, {role:'user', content: JSON.stringify(invite)}].
  * temperature 0; response_format = {type:'json_schema', json_schema: REPLY_JSON_SCHEMA}.
  * No tools, functions or stream key, ever.
  *
  * @param {string} model
  * @param {object} invite a valid invite; serialised unchanged
- * @param {boolean} withResponseFormat
+ * @param {ChatOptions} options
  * @returns {string} JSON text
  */
-export function chatRequestBody(model, invite, withResponseFormat) {
+export function chatRequestBody(model, invite, options) {
     const body = {
         model,
         messages: [
@@ -45,7 +53,9 @@ export function chatRequestBody(model, invite, withResponseFormat) {
         temperature: 0,
         max_tokens: MAX_TOKENS,
     };
-    if (withResponseFormat)
+    if (options.thinkingHint)
+        body.reasoning_effort = THINKING_HINT_EFFORT;
+    if (options.responseFormat)
         body.response_format = { type: 'json_schema', json_schema: REPLY_JSON_SCHEMA };
     return JSON.stringify(body);
 }
@@ -118,18 +128,25 @@ function failureForStatus(status, retryAfter) {
 
 /**
  * What one HTTP response means. Never throws. Reads only choices[0].message.content.
+ * A refusal of an optional field is checked before the status mapping: a 400 naming response_format
+ * while it was sent drops the format first; otherwise a 400 or 422 containing "reasoning" or "think"
+ * (any case) while the hint was sent drops the hint (interfaces.md §6.7).
  *
  * @param {{status:number, retryAfter:string|null, body:string}} response
- * @param {boolean} withResponseFormat whether the request carried response_format
+ * @param {ChatOptions} sent the options the request was built with
  * @returns {{kind:'verdict', verdict:'must'|'ignore', reason:string}
  *         | {kind:'failed', code:string, retryAfterS?:number}
- *         | {kind:'retry-without-format'}}
+ *         | {kind:'retry-without-format'}
+ *         | {kind:'retry-without-hint'}}
  */
-export function readChatResponse(response, withResponseFormat) {
+export function readChatResponse(response, sent) {
     const { status, retryAfter, body } = response;
     if (status >= 200 && status <= 299)
         return readBody(body);
-    if (status === 400 && withResponseFormat && body.includes('response_format'))
+    const namesFormat = sent.responseFormat && body.includes('response_format');
+    if (status === 400 && namesFormat)
         return { kind: 'retry-without-format' };
+    if ((status === 400 || status === 422) && !namesFormat && sent.thinkingHint && HINT_REFUSAL.test(body))
+        return { kind: 'retry-without-hint' };
     return failureForStatus(status, retryAfter);
 }

@@ -46,6 +46,9 @@ export class AiService {
         this._parts = parts;
         this._config = null;
         this._useResponseFormat = true;
+        // A hint refusal belongs to the model (Ollama refuses it only for models that cannot think), and with an
+        // empty Model field this helper outlives a model swap, so it is kept per model name (§6.7).
+        this._hintRefusedBy = new Set();
         this._tail = Promise.resolve();
     }
 
@@ -120,17 +123,17 @@ export class AiService {
             bearer = b.bearer;
         }
 
-        // One deadline covers the lookup, the request and the single response_format retry (§6.7).
+        // One deadline covers the lookup, the request and its two single retries (§6.7).
         for (;;) {
             const remaining = timeoutMs - (now() - started);
             if (remaining < 1) {
                 this._fail(id, 'timeout');
                 return;
             }
-            const withFormat = this._useResponseFormat;
+            const options = { responseFormat: this._useResponseFormat, thinkingHint: !this._hintRefusedBy.has(model) };
             const result = await post({
                 url: chatUrl(endpoint),
-                body: chatRequestBody(model, invite, withFormat),
+                body: chatRequestBody(model, invite, options),
                 bearer,
                 timeoutMs: Math.floor(remaining),
             });
@@ -138,10 +141,16 @@ export class AiService {
                 this._fail(id, result.code);
                 return;
             }
-            const outcome = readChatResponse(result, withFormat);
+            const outcome = readChatResponse(result, options);
+            // Each retry is reachable only while its field was sent, and turns it off, so the loop ends.
             if (outcome.kind === 'retry-without-format') {
-                // Off for the rest of the run (§6.7). Only reachable while withFormat was true, so the loop ends.
+                // Off for the rest of the run (§6.7).
                 this._useResponseFormat = false;
+                continue;
+            }
+            if (outcome.kind === 'retry-without-hint') {
+                // Off for this model for the rest of the run (§6.7).
+                this._hintRefusedBy.add(model);
                 continue;
             }
             if (outcome.kind === 'verdict') {

@@ -130,7 +130,7 @@ describe('AI helper process', { skip: SKIP }, () => {
         assert.equal(Object.hasOwn(req.headers, 'authorization'), false);
 
         const body = JSON.parse(req.body);
-        assert.deepEqual(body, JSON.parse(chatRequestBody(TEST_MODEL, invite, true)));
+        assert.deepEqual(body, JSON.parse(chatRequestBody(TEST_MODEL, invite, { responseFormat: true, thinkingHint: true })));
         const user = body.messages[1].content;
         assert.equal(user, JSON.stringify(invite));
         assert.ok(Buffer.byteLength(user) <= 8192);
@@ -337,6 +337,23 @@ describe('AI helper failures, through the real Soup stack', { skip: SKIP }, () =
         assert.equal((await helper.nextMessage(10000)).type, 'verdict');
         assert.equal(engine.requests.length, before + 3);
         assert.equal(Object.hasOwn(JSON.parse(engine.requests.at(-1).body), 'response_format'), false);
+    });
+
+    test("a 400 refusing the thinking hint in Ollama's words: one retry without it, and it stays off", async () => {
+        const before = engine.requests.length;
+        const reply = await judgeWith({ status: 400, body: `{"error":"\\"${TEST_MODEL}\\" does not support thinking"}` });
+        assert.equal(reply.type, 'verdict');
+        assert.equal(engine.requests.length, before + 2);
+        const [first, second] = engine.requests.slice(-2).map(r => JSON.parse(r.body));
+        assert.equal(first.reasoning_effort, 'low');
+        assert.equal(Object.hasOwn(second, 'reasoning_effort'), false);
+        delete first.reasoning_effort;
+        assert.deepEqual(second, first);
+
+        helper.send({ type: 'probe', id: 'f2' });
+        assert.equal((await helper.nextMessage(10000)).type, 'verdict');
+        assert.equal(engine.requests.length, before + 3);
+        assert.equal(Object.hasOwn(JSON.parse(engine.requests.at(-1).body), 'reasoning_effort'), false);
     });
 
     test('a self-signed certificate is tls, and nothing reaches the engine', { skip: NO_OPENSSL && 'openssl not on PATH' },
