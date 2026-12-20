@@ -22,7 +22,7 @@ const PRD = path.join(repoRoot, 'docs/prd/meeting-guardian.md');
 const SCHEMA_FILE = path.join(repoRoot, 'extension/schemas/org.gnome.shell.extensions.payattention.gschema.xml');
 
 const RULES_DECIDE = 'The rules decide. Nothing is sent anywhere.';
-const NOT_SET_UP = 'AI is not set up yet: enter a usable address and a model below. Until then the rules decide.';
+const NOT_SET_UP = 'AI is not set up yet: enter a usable address below. Until then the rules decide.';
 const AI_DECIDES = 'The AI engine decides every meeting you can attend. If it cannot be reached, the rules decide.';
 
 const INVALID = 'This is not a usable address. Use one like http://127.0.0.1:11434/v1 or https://api.example.com/v1.';
@@ -74,8 +74,8 @@ describe('describeMode', () => {
         assert.equal(describeMode({ ...DEFAULT_SETTINGS, verdictSource: 'x', aiModel: 'llama3' }), RULES_DECIDE);
     });
 
-    test('AI mode without a model is not set up', () => {
-        assert.equal(describeMode({ ...DEFAULT_SETTINGS, verdictSource: 'ai', aiModel: '' }), NOT_SET_UP);
+    test('AI mode without a model is AI: the first model the engine lists decides', () => {
+        assert.equal(describeMode({ ...DEFAULT_SETTINGS, verdictSource: 'ai', aiModel: '' }), AI_DECIDES);
     });
 
     test('AI mode with an unusable address is not set up', () => {
@@ -191,9 +191,23 @@ describe('probeInput', () => {
         assert.equal(probeInput('ftp://x', '').result.text, 'No: enter a usable address first.');
     });
 
-    test('an empty model is refused', () => {
-        assert.deepEqual({ ...probeInput('http://127.0.0.1:11434/v1', '').result },
-            { ok: false, text: 'No: enter a model name first.' });
+    test('an empty model is tested as the first model the engine lists', () => {
+        for (const model of ['', '  ']) {
+            const p = probeInput('http://127.0.0.1:11434/v1', model);
+            assert.equal(p.ok, true, JSON.stringify(model));
+            assert.equal(p.input, formatAiShellMessage({ type: 'configure', protocol: AI_PROTOCOL_VERSION,
+                endpoint: 'http://127.0.0.1:11434/v1', model: '', timeoutMs: 90000 })
+                + formatAiShellMessage({ type: 'probe', id: 'test-connection' }));
+        }
+    });
+
+    test('a stored model that cannot be used is refused, with no input', () => {
+        for (const model of ['m'.repeat(201), 'm\u0007']) {
+            const p = probeInput('http://127.0.0.1:11434/v1', model);
+            assert.deepEqual({ ...p, result: { ...p.result } }, { ok: false,
+                result: { ok: false, text: 'No: this model name cannot be used. Enter another one, or leave the field empty.' } });
+            assert.ok(Object.isFrozen(p) && Object.isFrozen(p.result));
+        }
     });
 
     test('the input carries no key', () => {

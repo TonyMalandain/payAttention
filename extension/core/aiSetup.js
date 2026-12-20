@@ -6,7 +6,7 @@
 // connection run means (interfaces.md §6.9). Every text is a constant: no address,
 // model, key or engine reply is ever put into one.
 import {
-    aiEngine, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, normaliseModel, isSendableKey,
+    aiEngine, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, isSendableKey,
 } from './aiEngine.js';
 import {
     AI_PROTOCOL_VERSION, AI_FAILURE_CODES, formatAiShellMessage, parseAiHelperLine,
@@ -63,7 +63,7 @@ const result = (ok, text) => Object.freeze({ ok, text });
 const YES = result(true, 'Yes: the engine answered.');
 const HELPER_BROKEN = result(false, 'No: the AI helper did not run correctly. Reinstall payAttention.');
 const NO_ADDRESS = result(false, 'No: enter a usable address first.');
-const NO_MODEL = result(false, 'No: enter a model name first.');
+const UNUSABLE_MODEL = result(false, 'No: this model name cannot be used. Enter another one, or leave the field empty.');
 const FAILURE_RESULTS = Object.freeze(Object.fromEntries(AI_FAILURE_CODES.map(c => [c, result(false, FAILURE_TEXT[c])])));
 const STOPPED = Object.freeze({
     'spawn-failed': result(false, 'No: the AI helper could not be started. Check that gjs is installed.'),
@@ -73,7 +73,7 @@ const STOPPED = Object.freeze({
 
 const MODE_TEXT = Object.freeze({
     rules: 'The rules decide. Nothing is sent anywhere.',
-    notSetUp: 'AI is not set up yet: enter a usable address and a model below. Until then the rules decide.',
+    notSetUp: 'AI is not set up yet: enter a usable address below. Until then the rules decide.',
     ai: 'The AI engine decides every meeting you can attend. If it cannot be reached, the rules decide.',
 });
 
@@ -190,9 +190,11 @@ export function checkKey(text) {
 export function probeInput(address, model) {
     if (!isUsableEndpoint(address))
         return Object.freeze({ ok: false, result: NO_ADDRESS });
-    if (normaliseModel(model) === null)
-        return Object.freeze({ ok: false, result: NO_MODEL });
     const engine = aiEngine({ verdictSource: 'ai', aiEndpoint: address, aiModel: model });
+    // An empty model is FIRST_LISTED_MODEL and tested as such; only a stored name that is too long or holds a
+    // control character (possible only from outside Settings) is refused.
+    if (engine === null)
+        return Object.freeze({ ok: false, result: UNUSABLE_MODEL });
     const input = formatAiShellMessage({
         type: 'configure', protocol: AI_PROTOCOL_VERSION,
         endpoint: engine.endpoint, model: engine.model, timeoutMs: engine.timeoutMs,

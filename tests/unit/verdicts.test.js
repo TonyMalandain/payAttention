@@ -224,6 +224,20 @@ describe('verdicts: AI mode', () => {
         assert.equal(h.verdicts.judgedList(T0 - 2 * HOUR).byKey.get(KEY).reason, 'AI: optional sync');
     });
 
+    test('5b. an empty model asks too, under the engine tag endpoint| (the first listed model, D-052)', () => {
+        const h = setup({ settings: { ...AI, aiModel: '' } });
+        assert.equal(h.aiTickers, 1);
+        assert.equal(h.aiClients.length, 1);
+        assert.equal(h.client.engine.model, '');
+        assert.equal(h.client.engine.engineTag, 'http://127.0.0.1:11434/v1|');
+        h.deliver(T0 - 2 * HOUR);
+        h.verdicts.judgedList(T0 - 2 * HOUR);
+        h.aiTick(T0 - 2 * HOUR);
+        assert.equal(allAsks(h).length, 1);
+        h.client.answer(verdict('ignore', 'optional sync'));
+        assert.equal(h.verdicts.judgedList(T0 - 2 * HOUR).byKey.get(KEY).reason, 'AI: optional sync');
+    });
+
     test('6. the AI tick waits for a pending re-judge', () => {
         const h = setup({ settings: AI });
         h.deliver(T0 - 2 * HOUR);

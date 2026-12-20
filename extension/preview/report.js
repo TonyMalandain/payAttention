@@ -6,7 +6,7 @@
 // comes from a calendar or the engine is cleaned before it is printed, in both
 // formats. Gi-free, so Node tests it.
 import { cleanText } from '../core/aiProtocol.js';
-import { aiEngine } from '../core/aiEngine.js';
+import { aiEngine, FIRST_LISTED_MODEL } from '../core/aiEngine.js';
 import { formatClock } from '../core/display.js';
 import { meetingCount, unreadableCalendarText } from './cli.js';
 
@@ -67,6 +67,8 @@ export function previewJson(input) {
 
 function sourceLine(settings) {
     const engine = aiEngine(settings);
+    if (engine !== null && engine.model === FIRST_LISTED_MODEL)
+        return `Verdicts from: AI, the first model the engine lists, ${WHERE[engine.endpointClass]}`;
     if (engine !== null)
         return `Verdicts from: AI, model ${cleanText(engine.model)}, ${WHERE[engine.endpointClass]}`;
     if (settings.verdictSource === 'ai')

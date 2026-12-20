@@ -104,7 +104,7 @@
     </key>
     <key name="ai-model" type="s">
       <default>''</default>
-      <summary>The AI model name; empty means AI is not set up</summary>
+      <summary>The AI model name; empty means the first model the engine lists</summary>
     </key>
     <key name="verdict-overrides" type="a{ss}">
       <default>{}</default>

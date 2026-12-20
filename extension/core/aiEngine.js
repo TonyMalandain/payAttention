@@ -221,15 +221,20 @@ export function normaliseModel(model) {
 /**
  * The engine AI mode uses, or null when AI mode is off or not set up. The only
  * producer of an engine tag, so every caller agrees on it. Never throws.
+ * An empty (or white-space) aiModel is FIRST_LISTED_MODEL: the engine tag is then
+ * endpoint + '|', the setting and never what the engine lists, so a model swapped
+ * on the engine keeps the tag (D-052).
  *
  * @param {import('./types.js').Settings} settings
  * @returns {Readonly<{endpoint:string, model:string, engineTag:string, timeoutMs:number,
  *                     endpointClass:'loopback'|'private'|'public'}>|null}
+ *   model: the typed model, trimmed, or FIRST_LISTED_MODEL; engineTag: endpoint + '|' + model
  */
 export function aiEngine(settings) {
     if (typeof settings !== 'object' || settings === null || settings.verdictSource !== 'ai')
         return null;
-    const model = normaliseModel(settings.aiModel);
+    const typed = settings.aiModel;
+    const model = typeof typed === 'string' && typed.trim() === '' ? FIRST_LISTED_MODEL : normaliseModel(typed);
     if (model === null || !isUsableEndpoint(settings.aiEndpoint))
         return null;
     const endpoint = normaliseEndpoint(settings.aiEndpoint);

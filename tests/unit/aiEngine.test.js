@@ -143,8 +143,36 @@ describe('aiEngine', () => {
         assert.equal(aiEngine(DEFAULT_SETTINGS), null);
     });
 
-    test('AI mode with no model is not set up', () => {
-        assert.equal(aiEngine(AI), null);
+    test('AI mode with no model uses the first listed model', () => {
+        const e = aiEngine(AI);
+        assert.deepEqual(e, {
+            endpoint: 'http://127.0.0.1:11434/v1', model: '', engineTag: 'http://127.0.0.1:11434/v1|',
+            timeoutMs: 90000, endpointClass: 'loopback',
+        });
+        assert.ok(Object.isFrozen(e));
+    });
+
+    test('a model of white space only is the first listed model too', () => {
+        for (const aiModel of [' ', '  \t ']) {
+            const e = aiEngine({ ...AI, aiModel });
+            assert.notEqual(e, null, JSON.stringify(aiModel));
+            assert.equal(e.model, '');
+            assert.equal(e.engineTag, 'http://127.0.0.1:11434/v1|');
+        }
+    });
+
+    test('an empty model on an unusable address is still null: the address decides', () => {
+        assert.equal(aiEngine({ ...AI, aiModel: '', aiEndpoint: 'http://api.example.test/v1' }), null);
+    });
+
+    test('a model over 200 characters, or with a control character, is null', () => {
+        for (const aiModel of ['m'.repeat(201), 'm\u0007', 'a\nb'])
+            assert.equal(aiEngine({ ...AI, aiModel }), null, JSON.stringify(aiModel.slice(0, 8)));
+    });
+
+    test('a model that is not a string is null', () => {
+        for (const aiModel of [undefined, null, 5, ['m']])
+            assert.equal(aiEngine({ ...AI, aiModel }), null, String(aiModel));
     });
 
     test('AI mode with a model on the default endpoint', () => {
