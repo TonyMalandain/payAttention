@@ -209,16 +209,22 @@ Spec: `docs/prd/meeting-guardian.md`, "Addendum 2026-12-20 — AI mode across mo
   - **Contract changes for the architect:** the helper gains a second request to the engine (the models list), and the ask changes (`interfaces.md` §6.7, §6.8, and the §6.5 outcome table for the new failure). The ADR-0010 note "recovery probes are real asks, not a models request" was about health checks, and still holds. The models list here is setup, not a probe. The senior engineer flags any contract change, and the architect amends `interfaces.md`.
   - **Done when:** the PRD part A "Done when", including the README line. Then the owner empties the Model field once and checks with a thinking model loaded.
 
-- **PG-23 — "AI unavailable" clears itself when the engine answers (size set by the senior engineer).** R-24, refines R-18; D-054 (replaces D-031, keeps its 5-minute recovery); PRD part B.
+- **PG-23 — One failed answer no longer hides a working engine (size set by the senior engineer).** R-24, refines R-18; D-054 (replaces D-031, keeps its 5-minute recovery); PRD part B.
   - **What changes for the owner:**
     - the menu line shows only while the engine's latest ask failed, or no ask can be made, with an upcoming meeting waiting. It is gone at the next refresh after any AI verdict;
     - meetings waiting after a failed ask are asked next, as soon as the engine gives a verdict, instead of waiting out their own 1 to 30 minute retry.
   - **Who it is for:** Calendar owner.
-  - **Why, from the owner's journal on 2026-12-20:**
-    - 14:45:23, 15:00:03 and 15:00:36: `network`, while the container was not running;
-    - 15:01:10: `bad-reply`, with the container up and the thinking model loaded.
-    - The menu then kept saying "AI unavailable — using rules". Per `interfaces.md` §6.5, `bad-reply` adds the meeting to failed keys and advances its retry, and the status is `unavailable` while any waiting meeting is in failed keys. A key leaves failed keys only on its own verdict.
-    - The D-031 bound covers only unreachable codes, and it worked as designed.
+  - **Why:** D-031 solved an engine that cannot be reached and then comes back: answers resume within 5 minutes. That works, and PG-23 keeps it unchanged. PG-23 is about a different case, which D-031 never covered: the engine is reachable and answers, but some answers fail. That means an unreadable reply (`bad-reply`), PG-22's "ran out of tokens", a slow model that times out, or any other failure of one meeting's ask. Under D-031 (`interfaces.md` §6.5 before ADR-0015):
+    - one such failure keeps "AI unavailable" on for that meeting's own retry, 1 to 30 minutes;
+    - every further bad answer for that meeting pushes its clock out again;
+    - the line stays on while any waiting meeting is in that state;
+    - each failed meeting is asked again only on its own clock, even while the engine is answering other meetings fine.
+  - **Facts found on the owner's desktop, 2026-12-20:**
+    - The desktop still runs the install from before PG-10 (the old extension ID), with the 400-token cap and the D-031 queue.
+    - No AI answer has been stored since 2026-12-18 05:03.
+    - Today's failures were `network` at 14:45, 15:00 and 15:00, while the container was not running. Then came `bad-reply` at 15:01 and 15:52, with the container up and the thinking model loaded.
+    - So the line the owner saw stuck was the bad-answer case, not a failed recovery from the outage.
+    - PG-22 removes that trigger. PG-23 stops the line sticking for any per-answer failure that remains.
   - **Product rules the plan must keep (D-054):**
     - the status follows the latest ask's outcome, with at least one waiting meeting;
     - one verdict clears it;

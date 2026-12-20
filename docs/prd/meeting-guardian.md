@@ -301,7 +301,9 @@ This refines the AI mode addendum of 2026-09-27. Each part ships as its own pull
 
 **Open questions:** none for product.
 
-### Part B — "AI unavailable" clears itself when the engine answers (PG-23; R-24, D-054)
+### Part B — One failed answer no longer hides a working engine (PG-23; R-24, D-054)
+
+D-031 already handles an engine that cannot be reached and comes back: answers resume within 5 minutes. That stays as it is. Part B is about the case D-031 never covered: the engine is reachable and answers, but some answers fail (an unreadable reply, a model that runs out of tokens, a slow model that times out). Today one such failure keeps "AI unavailable" on for up to 30 minutes, and each bad answer restarts that wait. The failed meetings are asked again only on their own clocks, even while the engine is answering others. That is what the owner saw on 2026-12-20: after the outage ended, the thinking model's replies could not be read. Part A removes that trigger. Part B stops the line sticking for any per-answer failure that remains.
 
 **What changes:**
 - **The menu line "AI unavailable — using rules"** shows while the engine's most recent ask failed, for any reason, or no ask can be made, and at least one upcoming meeting is waiting for an AI answer. It is gone at the next menu refresh after any meeting gets an AI verdict. This replaces D-031's rule, which kept the line on while any meeting waited for its own retry.
