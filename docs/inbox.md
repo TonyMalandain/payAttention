@@ -50,3 +50,6 @@ Agents append findings here, tagged `for-product` or `for-architecture`. The own
 
 ## 2026-12-20 — for-architecture — `tests/unit/budget.test.js:67` judge timing test is flaky under load
 - "judge over 2 000 events takes under 20 ms at its fastest" measured 20.235 ms once in 17 reruns during PG-23, with the full suite in parallel. Different test from the 2026-10-02 invite-budget entry; same class of problem.
+
+## 2026-12-20 — for-product — GNOME Shell 51.2 is installed; `extension/metadata.json` declares only `"shell-version": ["50"]`
+- Seen during the PG-22 build: the headless smoke shell marks the extension out of date (state 4) on the base commit too, so `npm run smoke` cannot pass on this machine. The owner's real session runs it only because `org.gnome.shell disable-extension-version-validation` is `true` there. Decide whether to add "51" (after a check that the extension runs on 51) and whether the smoke should run with validation off.
