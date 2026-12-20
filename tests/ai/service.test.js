@@ -7,7 +7,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { AiService } from '../../extension/ai/service.js';
 import { chatUrl, chatRequestBody } from '../../extension/ai/chat.js';
-import { formatAiHelperMessage } from '../../extension/core/aiProtocol.js';
+import { AI_PROTOCOL_VERSION, formatAiHelperMessage } from '../../extension/core/aiProtocol.js';
 import { PROBE_INVITE } from '../../extension/core/aiPrompt.js';
 
 const LOOPBACK = 'http://127.0.0.1:1/v1';
@@ -29,7 +29,7 @@ const VERDICT = { ok: true, status: 200, retryAfter: null, body: envelope(JSON.s
 const FORMAT_400 = { ok: true, status: 400, retryAfter: null, body: '{"error":{"message":"response_format is not supported"}}' };
 
 const configure = (endpoint = LOOPBACK, timeoutMs = 10000) =>
-    JSON.stringify({ type: 'configure', protocol: 1, endpoint, model: MODEL, timeoutMs });
+    JSON.stringify({ type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint, model: MODEL, timeoutMs });
 const judge = (id, invite = INVITE) => JSON.stringify({ type: 'judge', id, invite });
 const probe = id => JSON.stringify({ type: 'probe', id });
 
@@ -96,7 +96,7 @@ describe('AiService', () => {
         assert.equal(h.requests[0].url, chatUrl(LOOPBACK));
         assert.equal(h.requests[0].body, chatRequestBody(MODEL, PROBE_INVITE, true));
         assert.equal(h.requests[0].timeoutMs, 10000);
-        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'p1', verdict: 'must', reason: REASON }]);
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'p1', verdict: 'must', reason: REASON, model: MODEL }]);
     });
 
     test('3. a second configure is ignored; the first engine stays', async () => {
@@ -194,7 +194,7 @@ describe('AiService', () => {
         assert.equal(h.requests.length, 2);
         assert.equal(h.requests[0].body, chatRequestBody(MODEL, INVITE, true));
         assert.equal(h.requests[1].body, chatRequestBody(MODEL, INVITE, false));
-        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON }]);
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j1', verdict: 'must', reason: REASON, model: MODEL }]);
         await h.line(judge('j2'));
         assert.equal(h.requests[2].body, chatRequestBody(MODEL, INVITE, false));
 
@@ -261,7 +261,7 @@ describe('AiService', () => {
         assert.equal(h.fatal, 1);
         await h.line(judge('j2'));
         assert.equal(h.fatal, 1);
-        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j2', verdict: 'must', reason: REASON }]);
+        assert.deepEqual(h.sent, [{ type: 'verdict', id: 'j2', verdict: 'must', reason: REASON, model: MODEL }]);
     });
 
     // Last on purpose: the tests in a describe run in order, so this sees every diagnostic above.

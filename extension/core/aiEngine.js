@@ -202,6 +202,9 @@ export function requestTimeoutMs(url) {
     return endpointClass(url) === 'public' ? AI_TIMEOUT_MS.public : AI_TIMEOUT_MS.local;
 }
 
+/** The model value meaning "the first model the engine lists" (D-052). */
+export const FIRST_LISTED_MODEL = '';
+
 /**
  * @param {*} model
  * @returns {string|null} trimmed; null when empty, over 200 characters, or containing a control character

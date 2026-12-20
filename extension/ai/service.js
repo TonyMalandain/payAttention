@@ -145,7 +145,7 @@ export class AiService {
                 continue;
             }
             if (outcome.kind === 'verdict') {
-                send({ type: 'verdict', id, verdict: outcome.verdict, reason: outcome.reason });
+                send({ type: 'verdict', id, verdict: outcome.verdict, reason: outcome.reason, model });
                 return;
             }
             this._fail(id, outcome.code, { status: result.status, retryAfterS: outcome.retryAfterS });

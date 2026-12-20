@@ -49,6 +49,8 @@ export const FAILURE_TEXT = Object.freeze({
     'bad-request': 'No: the AI helper refused the test request. Reinstall payAttention.',
     'no-key': 'No: the saved key could not be read, because your keyring is locked or unreachable. Unlock it and try again.',
     'config': 'No: the engine refused the request. Check the address and the model name.',
+    'no-model': 'No: the engine did not list a model. Enter a model name.',
+    'out-of-tokens': 'No: the model ran out of room before answering.',
 });
 
 /**

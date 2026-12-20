@@ -7,7 +7,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     AI_TIMEOUT_MS, normaliseEndpoint, endpointClass, isUsableEndpoint, mayCarryKey, requestTimeoutMs,
-    normaliseModel, aiEngine, ENGINE_KEY_SCHEMA_NAME, ENGINE_KEY_ATTRIBUTE, MAX_KEY_LENGTH, isSendableKey,
+    normaliseModel, aiEngine, FIRST_LISTED_MODEL, ENGINE_KEY_SCHEMA_NAME, ENGINE_KEY_ATTRIBUTE, MAX_KEY_LENGTH, isSendableKey,
 } from '../../extension/core/aiEngine.js';
 import { DEFAULT_SETTINGS } from '../../extension/core/defaults.js';
 
@@ -128,6 +128,12 @@ describe('normaliseModel', () => {
             assert.equal(normaliseModel(bad), null);
         });
     }
+});
+
+describe('FIRST_LISTED_MODEL', () => {
+    test("is '': the model value meaning the first model the engine lists (D-052)", () => {
+        assert.equal(FIRST_LISTED_MODEL, '');
+    });
 });
 
 describe('aiEngine', () => {

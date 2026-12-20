@@ -16,7 +16,9 @@ export const ENGINE_UNREACHABLE_CODES = Object.freeze(['network', 'timeout', 'tl
 /** Engine pause after an unreachable failure: the first, and the cap (D-031, constraints.md). */
 export const UNREACHABLE_PAUSE_FIRST_MS = 30_000;
 export const UNREACHABLE_PAUSE_MAX_MS = 90_000;
-/** Engine pause after 'auth', 'config' or 'no-key' (the engine or its setup refused us). */
+/** Failure codes that mean the engine replied, but the reply could not be used (§6.5). Frozen. */
+export const ENGINE_REPLIED_CODES = Object.freeze(['bad-reply', 'out-of-tokens']);
+/** Engine pause after 'auth', 'config', 'no-key' or 'no-model' (the engine or its setup refused us). */
 export const ENGINE_REFUSED_PAUSE_MS = 1_800_000;
 /** Engine pause after 'rate-limited' without retryAfterS; with it, retryAfterS s capped at ENGINE_REFUSED_PAUSE_MS. */
 export const RATE_LIMIT_PAUSE_MS = 300_000;
@@ -25,7 +27,7 @@ export const WATCHDOG_GRACE_MS = 10_000;
 /** From this many 'lost' outcomes in a row for one key, that key fails and backs off, so one crashing invite never blocks the queue. */
 export const LOST_STREAK_LIMIT = 2;
 
-const ENGINE_REFUSED_CODES = ['auth', 'config', 'no-key'];
+const ENGINE_REFUSED_CODES = ['auth', 'config', 'no-key', 'no-model'];
 
 /** @typedef {NonNullable<ReturnType<typeof import('../core/aiEngine.js').aiEngine>>} AiEngine */
 /**
@@ -413,7 +415,7 @@ export class AiQueue {
                 ? RATE_LIMIT_PAUSE_MS
                 : Math.min(outcome.retryAfterS * 1000, ENGINE_REFUSED_PAUSE_MS);
             this._pausedUntil = Math.max(this._pausedUntil, now + pause);
-        } else if (code === 'bad-reply') {
+        } else if (ENGINE_REPLIED_CODES.includes(code)) {
             // The engine did reply.
             this._engineDown = false;
             this._advanceRetry(token.key, now);

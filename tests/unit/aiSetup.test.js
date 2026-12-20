@@ -13,7 +13,9 @@ import {
     describeMode, describeEndpoint, describeKey, checkKey, probeInput, probeResultFromLines, probeResultWhenStopped,
 } from '../../extension/core/aiSetup.js';
 import { DEFAULT_SETTINGS } from '../../extension/core/defaults.js';
-import { AI_FAILURE_CODES, formatAiShellMessage, formatAiHelperMessage } from '../../extension/core/aiProtocol.js';
+import {
+    AI_FAILURE_CODES, AI_PROTOCOL_VERSION, formatAiShellMessage, formatAiHelperMessage,
+} from '../../extension/core/aiProtocol.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
 const PRD = path.join(repoRoot, 'docs/prd/meeting-guardian.md');
@@ -36,8 +38,9 @@ const UNUSABLE_KEY = 'This key cannot be used: it must be 1 to 4096 plain ASCII 
 const YES = { ok: true, text: 'Yes: the engine answered.' };
 const HELPER_BROKEN = { ok: false, text: 'No: the AI helper did not run correctly. Reinstall payAttention.' };
 
-const hello = formatAiHelperMessage({ type: 'hello', protocol: 1 }).trimEnd();
-const verdict = id => formatAiHelperMessage({ type: 'verdict', id, verdict: 'must', reason: 'fake' }).trimEnd();
+const hello = formatAiHelperMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION }).trimEnd();
+const verdict = id => formatAiHelperMessage({ type: 'verdict', id, verdict: 'must', reason: 'fake', model: 'fake-model' })
+    .trimEnd();
 const failed = (code, extra = {}) => formatAiHelperMessage({ type: 'failed', id: PROBE_ID, code, ...extra }).trimEnd();
 
 describe('AI_WARNING', () => {
@@ -158,7 +161,7 @@ describe('probeInput', () => {
     test('a loopback engine: configure then probe, and the watchdog is the timeout plus 10 s', () => {
         const p = probeInput('http://127.0.0.1:11434/v1', 'llama3');
         assert.equal(p.ok, true);
-        assert.equal(p.input, formatAiShellMessage({ type: 'configure', protocol: 1, endpoint: 'http://127.0.0.1:11434/v1',
+        assert.equal(p.input, formatAiShellMessage({ type: 'configure', protocol: AI_PROTOCOL_VERSION, endpoint: 'http://127.0.0.1:11434/v1',
             model: 'llama3', timeoutMs: 90000 }) + formatAiShellMessage({ type: 'probe', id: 'test-connection' }));
         assert.equal(p.watchdogMs, 100000);
         assert.equal(PROBE_WATCHDOG_EXTRA_MS, 10000);
@@ -227,7 +230,7 @@ describe('probeResultFromLines', () => {
 
     const broken = [
         [['not json'], 'a first line that is not JSON'],
-        [['{"type":"hello","protocol":2}'], 'another protocol'],
+        [['{"type":"hello","protocol":1}'], 'another protocol (the old version 1)'],
         [[verdict(PROBE_ID)], 'a verdict before hello'],
         [[hello, hello], 'hello twice'],
         [[hello, verdict('other-id')], 'a verdict for another id'],
@@ -263,6 +266,8 @@ describe('FAILURE_TEXT', () => {
             'bad-request': 'No: the AI helper refused the test request. Reinstall payAttention.',
             'no-key': 'No: the saved key could not be read, because your keyring is locked or unreachable. Unlock it and try again.',
             'config': 'No: the engine refused the request. Check the address and the model name.',
+            'no-model': 'No: the engine did not list a model. Enter a model name.',
+            'out-of-tokens': 'No: the model ran out of room before answering.',
         });
     });
 });

@@ -6,10 +6,10 @@
 // Failures carry a field *path* only, never a value: meeting text must not reach
 // a log through a validation result.
 import { PARTSTATS, STATUSES } from './protocol.js';
-import { normaliseEndpoint, isUsableEndpoint, normaliseModel } from './aiEngine.js';
+import { normaliseEndpoint, isUsableEndpoint, normaliseModel, FIRST_LISTED_MODEL } from './aiEngine.js';
 
 /** The AI protocol version both sides must speak. */
-export const AI_PROTOCOL_VERSION = 1;
+export const AI_PROTOCOL_VERSION = 2;
 /** The longest accepted line, in characters. */
 export const MAX_AI_LINE_LENGTH = 16384;
 /** The largest invite: UTF-8 bytes of JSON.stringify(invite). */
@@ -23,7 +23,7 @@ export const INVITE_CAPS = Object.freeze({
 });
 /** Why the helper could not judge. Frozen. */
 export const AI_FAILURE_CODES = Object.freeze(['timeout', 'network', 'tls', 'auth', 'rate-limited', 'server',
-    'bad-reply', 'bad-request', 'no-key', 'config']);
+    'bad-reply', 'bad-request', 'no-key', 'config', 'no-model', 'out-of-tokens']);
 
 /** The invite's fields in their fixed order, each with the label prefs shows (interfaces §6.2, D-024). Frozen. */
 export const INVITE_FIELDS = Object.freeze([
@@ -278,7 +278,7 @@ function checkMessage(obj, code, checks, optional = []) {
 const CONFIGURE_CHECKS = {
     protocol: v => v === AI_PROTOCOL_VERSION,
     endpoint: v => normaliseEndpoint(v) === v && isUsableEndpoint(v),
-    model: v => normaliseModel(v) === v,
+    model: v => v === FIRST_LISTED_MODEL || normaliseModel(v) === v,
     timeoutMs: v => Number.isInteger(v) && v >= MIN_TIMEOUT_MS && v <= MAX_TIMEOUT_MS,
 };
 
@@ -340,6 +340,8 @@ export function validateAiHelperMessage(obj) {
             id: isId,
             verdict: v => v === 'must' || v === 'ignore',
             reason: v => normaliseReason(v) === v,
+            // Never FIRST_LISTED_MODEL: a verdict names the model the chat request named.
+            model: v => normaliseModel(v) === v,
         });
     case 'failed':
         return checkMessage(obj, 'invalid-failed', FAILED_CHECKS, ['retryAfterS']);

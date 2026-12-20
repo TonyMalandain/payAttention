@@ -15,7 +15,7 @@ import {
     hostileInvite, TITLE, CALENDAR, ORGANISER_NAME, ORGANISER_EMAIL, ROOM_NAME, ROOM_EMAIL, GUEST_COUNT,
 } from './inviteFixture.js';
 import { chatRequestBody } from '../../extension/ai/chat.js';
-import { INVITE_FIELDS } from '../../extension/core/aiProtocol.js';
+import { AI_PROTOCOL_VERSION, INVITE_FIELDS } from '../../extension/core/aiProtocol.js';
 import { PROBE_INVITE } from '../../extension/core/aiPrompt.js';
 import { REPLY_CORPUS } from '../unit/support/replyCorpus.js';
 
@@ -62,7 +62,7 @@ describe('AI helper process', { skip: SKIP }, () => {
         helper = startAiHelper(env, args);
         return helper;
     };
-    const hello = async h => assert.deepEqual(await h.nextMessage(5000), { type: 'hello', protocol: 1 });
+    const hello = async h => assert.deepEqual(await h.nextMessage(5000), { type: 'hello', protocol: AI_PROTOCOL_VERSION });
 
     before(async () => {
         session = await createAiSession('helper');
@@ -121,7 +121,7 @@ describe('AI helper process', { skip: SKIP }, () => {
         h.configure(engine.endpoint);
         h.send({ type: 'judge', id: 'inv1', invite });
         assert.deepEqual(await h.nextMessage(10000),
-            { type: 'verdict', id: 'inv1', verdict: 'must', reason: 'fake engine' });
+            { type: 'verdict', id: 'inv1', verdict: 'must', reason: 'fake engine', model: TEST_MODEL });
         assert.equal(engine.requests.length, before + 1);
         const req = engine.requests.at(-1);
         assert.equal(req.method, 'POST');
@@ -217,7 +217,7 @@ describe('AI helper failures, through the real Soup stack', { skip: SKIP }, () =
     /** A fresh helper configured to `endpoint`, past its hello. */
     async function configured(endpoint = engine.endpoint, timeoutMs = 10000) {
         helper = startAiHelper(session.env);
-        assert.deepEqual(await helper.nextMessage(5000), { type: 'hello', protocol: 1 });
+        assert.deepEqual(await helper.nextMessage(5000), { type: 'hello', protocol: AI_PROTOCOL_VERSION });
         helper.configure(endpoint, timeoutMs);
         return helper;
     }
@@ -315,11 +315,11 @@ describe('AI helper failures, through the real Soup stack', { skip: SKIP }, () =
 
     test('fenced JSON and a leading think block are read', async () => {
         const fenced = await judgeWith({ status: 200, body: chatEnvelope('```json\n{"verdict":"ignore","reason":"fenced"}\n```') });
-        assert.deepEqual(fenced, { type: 'verdict', id: 'f1', verdict: 'ignore', reason: 'fenced' });
+        assert.deepEqual(fenced, { type: 'verdict', id: 'f1', verdict: 'ignore', reason: 'fenced', model: TEST_MODEL });
         helper.kill();
         const think = await judgeWith({ status: 200,
             body: chatEnvelope('<think>the owner is the host</think>\n{"verdict":"must","reason":"thought"}') });
-        assert.deepEqual(think, { type: 'verdict', id: 'f1', verdict: 'must', reason: 'thought' });
+        assert.deepEqual(think, { type: 'verdict', id: 'f1', verdict: 'must', reason: 'thought', model: TEST_MODEL });
     });
 
     test('a 400 naming response_format: one retry without it, and it stays off', async () => {
@@ -367,7 +367,7 @@ describe('AI helper injection corpus (the same corpus as core, Layer 1)', { skip
         session = await createAiSession('corpus');
         engine = await startFakeEngine();
         helper = startAiHelper(session.env);
-        assert.deepEqual(await helper.nextMessage(5000), { type: 'hello', protocol: 1 });
+        assert.deepEqual(await helper.nextMessage(5000), { type: 'hello', protocol: AI_PROTOCOL_VERSION });
         helper.configure(engine.endpoint);
     });
 
@@ -385,7 +385,7 @@ describe('AI helper injection corpus (the same corpus as core, Layer 1)', { skip
             helper.send({ type: 'judge', id: `c${i}`, invite: PROBE_INVITE });
             const want = entry.expected === null
                 ? { type: 'failed', id: `c${i}`, code: 'bad-reply' }
-                : { type: 'verdict', id: `c${i}`, ...entry.expected };
+                : { type: 'verdict', id: `c${i}`, ...entry.expected, model: TEST_MODEL };
             assert.deepEqual(await helper.nextMessage(10000), want);
         });
     });

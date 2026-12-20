@@ -18,7 +18,9 @@ import { testAlert } from '../../../extension/core/testAlert.js';
 import { formatClock, formatSince } from '../../../extension/core/display.js';
 import { aiEngine } from '../../../extension/core/aiEngine.js';
 import { probeInput } from '../../../extension/core/aiSetup.js';
-import { validateInvite, cleanText, parseAiHelperLine, formatAiHelperMessage } from '../../../extension/core/aiProtocol.js';
+import {
+    validateInvite, cleanText, parseAiHelperLine, formatAiHelperMessage, AI_PROTOCOL_VERSION,
+} from '../../../extension/core/aiProtocol.js';
 import { parseReply } from '../../../extension/core/aiPrompt.js';
 import { buildInvite } from '../../../extension/core/invite.js';
 import { hash53 } from '../../../extension/core/fingerprint.js';
@@ -84,7 +86,7 @@ try {
     check(cleanText('a\u0085b') === 'a b', 'cleanText: C1 control');
     const reply = parseReply('<think>x</think>\n```json\n{"verdict":"ignore","reason":"r"}\n```');
     check(reply !== null && reply.verdict === 'ignore', 'parseReply');
-    check(parseAiHelperLine(formatAiHelperMessage({ type: 'hello', protocol: 1 })).ok, 'AI protocol round-trip');
+    check(parseAiHelperLine(formatAiHelperMessage({ type: 'hello', protocol: AI_PROTOCOL_VERSION })).ok, 'AI protocol round-trip');
     const answers = recordAiAnswer(emptyAiAnswers(), aiJudged[0].key,
         { fp: aiJudged[0].aiAsk.fp, verdict: 'must', reason: 'r' }, now);
     const rereadAnswers = parseAiAnswers(serializeAiAnswers(answers));

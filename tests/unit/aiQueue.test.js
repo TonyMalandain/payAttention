@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 process.env.TZ = 'UTC';
 const {
     AiQueue, nextAskRetryMs, nextEnginePauseMs, isWaiting, aiStatusOf, aiProgressOf, aiJudgeConfig, withholdAnswers,
-    ENGINE_UNREACHABLE_CODES, LOST_STREAK_LIMIT,
+    ENGINE_UNREACHABLE_CODES, ENGINE_REPLIED_CODES, LOST_STREAK_LIMIT,
 } = await import('../../extension/app/aiQueue.js');
 const { emptyAiAnswers, parseAiAnswers } = await import('../../extension/core/aiAnswers.js');
 const { AI_FAILURE_CODES } = await import('../../extension/core/aiProtocol.js');
@@ -50,6 +50,13 @@ describe('aiQueue: pure helpers', () => {
         assert.deepEqual(ENGINE_UNREACHABLE_CODES, ['network', 'timeout', 'tls', 'server']);
         assert.ok(Object.isFrozen(ENGINE_UNREACHABLE_CODES));
         for (const c of ENGINE_UNREACHABLE_CODES)
+            assert.ok(AI_FAILURE_CODES.includes(c), c);
+    });
+
+    test('3b. the replied codes: the engine answered, but the reply could not be used; frozen, real codes', () => {
+        assert.deepEqual(ENGINE_REPLIED_CODES, ['bad-reply', 'out-of-tokens']);
+        assert.ok(Object.isFrozen(ENGINE_REPLIED_CODES));
+        for (const c of ENGINE_REPLIED_CODES)
             assert.ok(AI_FAILURE_CODES.includes(c), c);
     });
 
@@ -353,7 +360,7 @@ describe('AiQueue', () => {
     });
 
     describe('7. refused and rate-limited pauses', () => {
-        for (const code of ['auth', 'config', 'no-key']) {
+        for (const code of ['auth', 'config', 'no-key', 'no-model']) {
             test(`${code}: engine down, nothing asked for 30 min`, () => {
                 const q = makeQueue();
                 q.items = [item(1, T0 + HOUR), item(2, T0 + 2 * HOUR)];
@@ -388,22 +395,24 @@ describe('AiQueue', () => {
             });
         }
 
-        test('an engine change during a pause asks at once, with the failure state cleared', () => {
-            const q = makeQueue();
-            q.items = [item(1, T0 + HOUR)];
-            q.queue.setEngine(E1);
-            q.pump();
-            q.client.answer(failed('auth'));
-            q.now = T0 + MIN;
-            q.queue.setEngine(E2);
-            assert.equal(q.states.at(-1).engineDown, false);
-            assert.equal(q.states.at(-1).failedKeys.size, 0);
-            q.pump();
-            assert.equal(q.client.engine, E2);
-            assert.equal(q.client.asks.length, 1);
-        });
+        for (const code of ['auth', 'no-model']) {
+            test(`${code}: an engine change during the pause asks at once, with the failure state cleared`, () => {
+                const q = makeQueue();
+                q.items = [item(1, T0 + HOUR)];
+                q.queue.setEngine(E1);
+                q.pump();
+                q.client.answer(failed(code));
+                q.now = T0 + MIN;
+                q.queue.setEngine(E2);
+                assert.equal(q.states.at(-1).engineDown, false);
+                assert.equal(q.states.at(-1).failedKeys.size, 0);
+                q.pump();
+                assert.equal(q.client.engine, E2);
+                assert.equal(q.client.asks.length, 1);
+            });
+        }
 
-        for (const code of ['auth', 'config', 'no-key']) {
+        for (const code of ['auth', 'config', 'no-key', 'no-model']) {
             test(`${code} gives the meeting its own 1 min retry: a bad-reply after the pause waits 2 min`, () => {
                 const q = makeQueue();
                 q.items = [item(1, T0 + HOUR)];
@@ -429,6 +438,36 @@ describe('AiQueue', () => {
     });
 
     describe('7b. the rows that clear engine down or leave it alone', () => {
+        for (const code of ['bad-reply', 'out-of-tokens']) {
+            test(`${code}: engine down cleared, the key failed, its retry advanced, and no pause`, () => {
+                const q = makeQueue();
+                q.items = [item(1, T0 + HOUR), item(2, T0 + 2 * HOUR)];
+                q.queue.setEngine(E1);
+                q.pump();
+                q.client.answer(failed('network'));
+                q.now = T0 + MIN;
+                q.pump();
+                assert.equal(q.client.asks.length, 2);
+                assert.equal(q.client.asks[1].invite.n, 1);
+                q.client.answer(failed(code));
+                assert.equal(q.state.engineDown, false);
+                assert.ok(q.state.failedKeys.has(q.items[0].key));
+                // No pause: the other meeting is asked at once.
+                q.pump();
+                assert.equal(q.client.asks.length, 3);
+                assert.equal(q.client.asks[2].invite.n, 2);
+                q.client.answer(VERDICT);
+                // The network failure set this meeting's wait to 1 min; this failure doubles it to 2 min.
+                q.now = T0 + 3 * MIN - 1;
+                q.pump();
+                assert.equal(q.client.asks.length, 3);
+                q.now = T0 + 3 * MIN;
+                q.pump();
+                assert.equal(q.client.asks.length, 4);
+                assert.equal(q.client.asks[3].invite.n, 1);
+            });
+        }
+
         test('a bad-reply after a network failure clears engine down (the engine did reply)', () => {
             const q = makeQueue();
             q.items = [item(1, T0 + HOUR)];
