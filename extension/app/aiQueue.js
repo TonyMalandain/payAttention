@@ -5,6 +5,9 @@
 // outcome means, and what the controller passes to judge and to the view. It
 // decides; the AI helper client only carries. Gi-free, so Node tests it. Never
 // on the alert path: the controller reads only the frozen state it publishes.
+// D-054: the status follows the engine's latest ask, so one verdict clears
+// "AI unavailable"; and a verdict grants every failed meeting one early re-ask,
+// asked soonest first, one at a time, without waiting for its own retry.
 import { recordAiAnswer, pruneAiAnswers } from '../core/aiAnswers.js';
 import { RequestBudget } from './aiBudget.js';
 
@@ -13,7 +16,9 @@ export const ASK_RETRY_FIRST_MS = 60_000;
 export const ASK_RETRY_MAX_MS = 1_800_000;
 /** The failure codes that mean the engine could not be reached (§6.5). Frozen. */
 export const ENGINE_UNREACHABLE_CODES = Object.freeze(['network', 'timeout', 'tls', 'server']);
-/** Engine pause after an unreachable failure: the first, and the cap (D-031, constraints.md). */
+/** Failure codes that mean the engine replied, but the reply could not be used (§6.5). Frozen. */
+export const ENGINE_REPLIED_CODES = Object.freeze(['bad-reply']);
+/** Engine pause after an unreachable failure: the first, and the cap (D-054, which keeps D-031's recovery; constraints.md). */
 export const UNREACHABLE_PAUSE_FIRST_MS = 30_000;
 export const UNREACHABLE_PAUSE_MAX_MS = 90_000;
 /** Engine pause after 'auth', 'config' or 'no-key' (the engine or its setup refused us). */
@@ -49,10 +54,13 @@ const ENGINE_REFUSED_CODES = ['auth', 'config', 'no-key'];
  * Frozen; never mutated. `answers` holds the stored items (entries carry `at`, which judge
  * ignores) and is the same object until the answers change. `failedKeys` holds the occurrence
  * keys whose own most recent ask failed, and is the same Set until its contents change.
+ * `earlyReaskKeys` holds the failed keys whose one early re-ask is due and not yet spent
+ * (always a subset of `failedKeys`), and is the same Set until its contents change.
  * `engineDown` is §6.5 "engine down".
  * @typedef {Readonly<{status:'off'|'ok'|'unavailable',
  *   answers: import('../core/types.js').AiAnswers,
  *   failedKeys: ReadonlySet<string>,
+ *   earlyReaskKeys: ReadonlySet<string>,
  *   engineDown: boolean}>} AiState
  */
 
@@ -88,21 +96,22 @@ export function isWaiting(j, cutoffMs, now) {
 }
 
 /**
- * §6.5 "Status for the View".
+ * §6.5 "Status for the View" (D-054): it follows the engine's latest ask, never one
+ * meeting's own failure, so no meeting's retry can hold the line on.
  *
- * @param {{hasEngine:boolean, engineDown:boolean, failedKeys:ReadonlySet<string>}} failure
+ * @param {{hasEngine:boolean, engineDown:boolean, latestAskFailed:boolean}} failure
  * @param {ReadonlyArray<import('../core/types.js').JudgedOccurrence>} judged
  * @param {number} cutoffMs
  * @param {number} now
- * @returns {'off'|'ok'|'unavailable'} 'off' without an engine; 'unavailable' when a waiting
- *   meeting is decided by the rules because of a failure; else 'ok'
+ * @returns {'off'|'ok'|'unavailable'} 'off' without an engine; 'unavailable' when a meeting
+ *   is waiting and the engine is down or the latest ask failed; else 'ok'
  */
 export function aiStatusOf(failure, judged, cutoffMs, now) {
     if (!failure.hasEngine)
         return 'off';
-    const failing = judged.some(j => isWaiting(j, cutoffMs, now) &&
-        (failure.engineDown || failure.failedKeys.has(j.key)));
-    return failing ? 'unavailable' : 'ok';
+    if (!failure.engineDown && !failure.latestAskFailed)
+        return 'ok';
+    return judged.some(j => isWaiting(j, cutoffMs, now)) ? 'unavailable' : 'ok';
 }
 
 /**
@@ -114,8 +123,9 @@ export function aiStatusOf(failure, judged, cutoffMs, now) {
  * @param {number} cutoffMs
  * @param {number} now
  * @returns {Readonly<{pending: number, byRules: number}>} over the waiting meetings:
- *   byRules = those whose own last ask failed (ai.failedKeys) or all of them while ai.engineDown;
- *   pending = the rest (still to be answered). Frozen.
+ *   byRules = those whose own last ask failed (ai.failedKeys) and whose early re-ask is not due
+ *   (ai.earlyReaskKeys), or all of them while ai.engineDown; pending = the rest (still to be
+ *   answered, including a meeting about to be asked again). Frozen.
  */
 export function aiProgressOf(ai, judged, cutoffMs, now) {
     let pending = 0;
@@ -123,7 +133,7 @@ export function aiProgressOf(ai, judged, cutoffMs, now) {
     for (const j of judged) {
         if (!isWaiting(j, cutoffMs, now))
             continue;
-        if (ai.engineDown || ai.failedKeys.has(j.key))
+        if (ai.engineDown || (ai.failedKeys.has(j.key) && !ai.earlyReaskKeys.has(j.key)))
             byRules++;
         else
             pending++;
@@ -202,7 +212,16 @@ export class AiQueue {
         this._lostStreak = new Map();
         this._failedKeys = new Set();
         this._failedKeysChanged = false;
+        /**
+         * §6.5 "early re-ask", two disjoint sets: due keys are picked without waiting for their retry;
+         * spent keys used theirs, and get no other until their own verdict.
+         */
+        this._earlyReaskDue = new Set();
+        this._earlyReaskSpent = new Set();
+        this._earlyReaskChanged = false;
         this._engineDown = false;
+        /** §6.5 "latest ask failed": the most recent settled ask ended in anything but a verdict. */
+        this._latestAskFailed = false;
         this._pausedUntil = 0;
         this._enginePauseMs = null;
         this._budget = new RequestBudget();
@@ -210,7 +229,8 @@ export class AiQueue {
         this._lastJudged = [];
         this._lastCutoffMs = 0;
         this._destroyed = false;
-        this._state = Object.freeze({ status: 'off', answers: answers.items, failedKeys: new Set(), engineDown: false });
+        this._state = Object.freeze({ status: 'off', answers: answers.items, failedKeys: new Set(), earlyReaskKeys: new Set(),
+            engineDown: false });
     }
 
     /** @returns {AiState} the current state (the same object onChange last passed, or the initial one) */
@@ -240,11 +260,17 @@ export class AiQueue {
         this._inFlight = null;
         this._retry.clear();
         this._lostStreak.clear();
+        if (this._earlyReaskDue.size > 0) {
+            this._earlyReaskDue.clear();
+            this._earlyReaskChanged = true;
+        }
+        this._earlyReaskSpent.clear();
         if (this._failedKeys.size > 0) {
             this._failedKeys.clear();
             this._failedKeysChanged = true;
         }
         this._engineDown = false;
+        this._latestAskFailed = false;
         this._pausedUntil = 0;
         this._enginePauseMs = null;
         this._logged.clear();
@@ -328,7 +354,7 @@ export class AiQueue {
             return;
 
         const j = judged.find(x => isWaiting(x, cutoffMs, now) &&
-            !(this._retry.get(x.key)?.retryAt > now));
+            (this._earlyReaskDue.has(x.key) || !(this._retry.get(x.key)?.retryAt > now)));
         if (j === undefined)
             return;
         if (!client.ready)
@@ -370,11 +396,23 @@ export class AiQueue {
             this._writeAnswers(this._answers);
             this._lostStreak.delete(token.key);
             this._engineDown = false;
+            this._latestAskFailed = false;
             this._removeFailed(token.key);
             this._retry.delete(token.key);
             this._enginePauseMs = null;
+            // After the key's own removal, so a verdict never grants its own key.
+            if (this._earlyReaskDue.delete(token.key))
+                this._earlyReaskChanged = true;
+            this._earlyReaskSpent.delete(token.key);
+            for (const k of this._failedKeys) {
+                if (!this._earlyReaskSpent.has(k) && !this._earlyReaskDue.has(k)) {
+                    this._earlyReaskDue.add(k);
+                    this._earlyReaskChanged = true;
+                }
+            }
             return;
         }
+        this._latestAskFailed = true;
         if (outcome.type === 'lost') {
             this._logOnce('lost', () => console.warn('payattention: ai-helper-lost'));
             this._engineDown = true;
@@ -413,7 +451,7 @@ export class AiQueue {
                 ? RATE_LIMIT_PAUSE_MS
                 : Math.min(outcome.retryAfterS * 1000, ENGINE_REFUSED_PAUSE_MS);
             this._pausedUntil = Math.max(this._pausedUntil, now + pause);
-        } else if (code === 'bad-reply') {
+        } else if (ENGINE_REPLIED_CODES.includes(code)) {
             // The engine did reply.
             this._engineDown = false;
             this._advanceRetry(token.key, now);
@@ -424,9 +462,14 @@ export class AiQueue {
         }
     }
 
+    /** Also the one place a due early re-ask becomes spent (§6.5). */
     _advanceRetry(key, now) {
         const w = nextAskRetryMs(this._retry.get(key)?.waitMs ?? null);
         this._retry.set(key, { waitMs: w, retryAt: now + w });
+        if (this._earlyReaskDue.delete(key)) {
+            this._earlyReaskSpent.add(key);
+            this._earlyReaskChanged = true;
+        }
     }
 
     _addFailed(key) {
@@ -452,15 +495,17 @@ export class AiQueue {
     _update(now) {
         if (this._destroyed)
             return;
-        const status = aiStatusOf({ hasEngine: this._engine !== null, engineDown: this._engineDown, failedKeys: this._failedKeys },
+        const status = aiStatusOf({ hasEngine: this._engine !== null, engineDown: this._engineDown, latestAskFailed: this._latestAskFailed },
             this._lastJudged, this._lastCutoffMs, now);
         const failedKeys = this._failedKeysChanged ? new Set(this._failedKeys) : this._state.failedKeys;
+        const earlyReaskKeys = this._earlyReaskChanged ? new Set(this._earlyReaskDue) : this._state.earlyReaskKeys;
         const s = this._state;
         if (status === s.status && this._answers.items === s.answers && this._engineDown === s.engineDown &&
-            failedKeys === s.failedKeys)
+            failedKeys === s.failedKeys && earlyReaskKeys === s.earlyReaskKeys)
             return;
         this._failedKeysChanged = false;
-        this._state = Object.freeze({ status, answers: this._answers.items, failedKeys, engineDown: this._engineDown });
+        this._earlyReaskChanged = false;
+        this._state = Object.freeze({ status, answers: this._answers.items, failedKeys, earlyReaskKeys, engineDown: this._engineDown });
         this._onChange(this._state);
     }
 }

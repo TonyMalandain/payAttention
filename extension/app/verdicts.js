@@ -96,7 +96,7 @@ export class Verdicts {
         return this._inputs;
     }
 
-    /** @returns {import('./aiQueue.js').AiState} the AI queue's last published state (status, answers, failedKeys, engineDown) */
+    /** @returns {import('./aiQueue.js').AiState} the AI queue's last published state (status, answers, failedKeys, earlyReaskKeys, engineDown) */
     get ai() {
         return this._ai;
     }

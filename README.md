@@ -88,7 +88,7 @@ The API key is kept in your desktop keyring (Passwords and Keys), one per addres
 
 The Verdicts page shows whether the address you entered is on this computer or not, and lists every field that is sent.
 
-If the engine cannot be reached, the rules decide, and the menu says "AI unavailable — using rules".
+If the engine cannot be reached, or its latest answer could not be read, the rules decide, and the menu says "AI unavailable — using rules". The line clears as soon as the engine answers again.
 
 ## See what it would decide, from a terminal
 

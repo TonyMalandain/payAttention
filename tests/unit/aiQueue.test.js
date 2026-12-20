@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 process.env.TZ = 'UTC';
 const {
     AiQueue, nextAskRetryMs, nextEnginePauseMs, isWaiting, aiStatusOf, aiProgressOf, aiJudgeConfig, withholdAnswers,
-    ENGINE_UNREACHABLE_CODES, LOST_STREAK_LIMIT,
+    ENGINE_UNREACHABLE_CODES, ENGINE_REPLIED_CODES, LOST_STREAK_LIMIT,
 } = await import('../../extension/app/aiQueue.js');
 const { emptyAiAnswers, parseAiAnswers } = await import('../../extension/core/aiAnswers.js');
 const { AI_FAILURE_CODES } = await import('../../extension/core/aiProtocol.js');
@@ -53,6 +53,13 @@ describe('aiQueue: pure helpers', () => {
             assert.ok(AI_FAILURE_CODES.includes(c), c);
     });
 
+    test('3. the replied codes: frozen, and all real failure codes', () => {
+        assert.deepEqual(ENGINE_REPLIED_CODES, ['bad-reply']);
+        assert.ok(Object.isFrozen(ENGINE_REPLIED_CODES));
+        for (const c of ENGINE_REPLIED_CODES)
+            assert.ok(AI_FAILURE_CODES.includes(c), c);
+    });
+
     test('4. aiJudgeConfig: null without an engine; the tag and the UTC offset, never −0', () => {
         assert.equal(aiJudgeConfig(null, T0), null);
         const engine = aiEngine({ ...DEFAULT_SETTINGS, verdictSource: 'ai', aiModel: 'm' });
@@ -69,37 +76,48 @@ describe('aiQueue: pure helpers', () => {
         assert.equal(isWaiting(judged({ start: T0 + HOUR }), CUTOFF, T0), false);
     });
 
-    describe('6. aiStatusOf', () => {
-        const none = new Set();
-        const fine = { hasEngine: true, engineDown: false, failedKeys: none };
-        const down = { hasEngine: true, engineDown: true, failedKeys: none };
+    describe('6. aiStatusOf (D-054: the status follows the latest ask)', () => {
+        const one = [waiting('k1')];
+        // [hasEngine, a meeting waiting, engineDown, latestAskFailed, status]: the §6.5 table.
+        const rows = [];
+        for (const w of [false, true]) {
+            for (const engineDown of [false, true]) {
+                for (const latestAskFailed of [false, true]) {
+                    rows.push([false, w, engineDown, latestAskFailed, 'off']);
+                    rows.push([true, w, engineDown, latestAskFailed,
+                        w && (engineDown || latestAskFailed) ? 'unavailable' : 'ok']);
+                }
+            }
+        }
 
-        test('off without an engine, whatever else', () => {
-            assert.equal(aiStatusOf({ hasEngine: false, engineDown: true, failedKeys: new Set(['k1']) },
-                [waiting('k1')], CUTOFF, T0), 'off');
+        for (const [hasEngine, w, engineDown, latestAskFailed, expected] of rows) {
+            test(`engine ${hasEngine}, waiting ${w}, down ${engineDown}, latest ask failed ${latestAskFailed}: ${expected}`, () => {
+                assert.equal(aiStatusOf({ hasEngine, engineDown, latestAskFailed }, w ? one : [], CUTOFF, T0), expected);
+            });
+        }
+
+        test('nothing waiting gives ok whatever failed', () => {
+            const worst = { hasEngine: true, engineDown: true, latestAskFailed: true };
+            assert.equal(aiStatusOf(worst, [], CUTOFF, T0), 'ok');
+            assert.equal(aiStatusOf(worst, [judged({ key: 'k1' })], CUTOFF, T0), 'ok');
+            assert.equal(aiStatusOf(worst, [judged({ key: 'k1', start: null, aiAsk: ask() })], CUTOFF, T0), 'ok');
         });
 
-        test('ok while a meeting waits for its first answer with the engine fine', () => {
-            assert.equal(aiStatusOf(fine, [waiting('k1')], CUTOFF, T0), 'ok');
+        test('a waiting meeting past the cutoff does not count', () => {
+            const failing = { hasEngine: true, engineDown: false, latestAskFailed: true };
+            assert.equal(aiStatusOf(failing, [waiting('k1', T0 - CUTOFF - 1)], CUTOFF, T0), 'ok');
+            assert.equal(aiStatusOf(failing, [waiting('k1', T0 - CUTOFF)], CUTOFF, T0), 'unavailable');
         });
 
-        test('engine down: unavailable only while some meeting waits', () => {
-            assert.equal(aiStatusOf(down, [waiting('k1')], CUTOFF, T0), 'unavailable');
-            assert.equal(aiStatusOf(down, [], CUTOFF, T0), 'ok');
-            assert.equal(aiStatusOf(down, [waiting('k1', T0 - CUTOFF - 1)], CUTOFF, T0), 'ok');
-            assert.equal(aiStatusOf(down, [judged({ key: 'k1' })], CUTOFF, T0), 'ok');
-        });
-
-        test('a failed key: unavailable only while that meeting waits', () => {
-            const failed = { hasEngine: true, engineDown: false, failedKeys: new Set(['k1']) };
-            assert.equal(aiStatusOf(failed, [waiting('k2'), waiting('k1')], CUTOFF, T0), 'unavailable');
-            assert.equal(aiStatusOf(failed, [waiting('k1', T0 - CUTOFF - 1), waiting('k2')], CUTOFF, T0), 'ok');
-            assert.equal(aiStatusOf(failed, [judged({ key: 'k1' }), waiting('k2')], CUTOFF, T0), 'ok');
+        test('per-meeting failure plays no part: a failedKeys field is ignored', () => {
+            const fine = { hasEngine: true, engineDown: false, latestAskFailed: false, failedKeys: new Set(['k1']) };
+            assert.equal(aiStatusOf(fine, one, CUTOFF, T0), 'ok');
         });
     });
 
     describe('6b. aiProgressOf', () => {
-        const state = over => Object.freeze({ status: 'ok', answers: {}, failedKeys: new Set(), engineDown: false, ...over });
+        const state = over => Object.freeze({ status: 'ok', answers: {}, failedKeys: new Set(), earlyReaskKeys: new Set(),
+            engineDown: false, ...over });
         const three = [waiting('k1'), waiting('k2'), waiting('k3')];
         const cases = [
             ['no aiAsk anywhere', state(), [judged({ key: 'k1' }), judged({ key: 'k2' })], { pending: 0, byRules: 0 }],
@@ -110,6 +128,10 @@ describe('aiQueue: pure helpers', () => {
                 [waiting('k1', T0 - CUTOFF - 1), waiting('k2')], { pending: 1, byRules: 0 }],
             ['a failed meeting past the cutoff is not counted', state({ failedKeys: new Set(['k1']) }),
                 [waiting('k1', T0 - CUTOFF - 1), waiting('k2')], { pending: 1, byRules: 0 }],
+            ['a failed key due an early re-ask is pending', state({ failedKeys: new Set(['k1', 'k2']), earlyReaskKeys: new Set(['k2']) }),
+                three, { pending: 2, byRules: 1 }],
+            ['engine down wins over a due key', state({ engineDown: true, failedKeys: new Set(['k2']), earlyReaskKeys: new Set(['k2']) }),
+                three, { pending: 0, byRules: 3 }],
         ];
 
         for (const [name, ai, list, expected] of cases) {
@@ -122,10 +144,19 @@ describe('aiQueue: pure helpers', () => {
             assert.ok(Object.isFrozen(aiProgressOf(state(), three, CUTOFF, T0)));
         });
 
-        test('with an engine, byRules > 0 exactly when aiStatusOf gives unavailable', () => {
+        test('a cost D-054 accepts: status ok while byRules > 0 (a spent key waits after a later verdict)', () => {
+            const ai = state({ failedKeys: new Set(['k1']) });
+            assert.deepEqual(aiProgressOf(ai, three, CUTOFF, T0), { pending: 2, byRules: 1 });
+            assert.equal(aiStatusOf({ hasEngine: true, engineDown: false, latestAskFailed: false }, three, CUTOFF, T0), 'ok');
+        });
+
+        test('with an engine and engineDown, every waiting meeting is byRules and the status is unavailable', () => {
             for (const [name, ai, list] of cases) {
-                const status = aiStatusOf({ hasEngine: true, engineDown: ai.engineDown, failedKeys: ai.failedKeys }, list, CUTOFF, T0);
-                assert.equal(aiProgressOf(ai, list, CUTOFF, T0).byRules > 0, status === 'unavailable', name);
+                const down = state({ ...ai, engineDown: true });
+                const waitingCount = list.filter(j => isWaiting(j, CUTOFF, T0)).length;
+                assert.deepEqual(aiProgressOf(down, list, CUTOFF, T0), { pending: 0, byRules: waitingCount }, name);
+                const status = aiStatusOf({ hasEngine: true, engineDown: true, latestAskFailed: false }, list, CUTOFF, T0);
+                assert.equal(status, waitingCount > 0 ? 'unavailable' : 'ok', name);
             }
         });
     });
@@ -133,7 +164,8 @@ describe('aiQueue: pure helpers', () => {
     describe('7. withholdAnswers', () => {
         const entry = fp => ({ fp, verdict: 'ignore', reason: 'r', at: T0 });
         const answers = Object.freeze({ k1: entry('old1'), k2: entry('cur2'), k3: entry('old3') });
-        const state = over => Object.freeze({ status: 'ok', answers, failedKeys: new Set(), engineDown: false, ...over });
+        const state = over => Object.freeze({ status: 'ok', answers, failedKeys: new Set(), earlyReaskKeys: new Set(),
+            engineDown: false, ...over });
         // k1 and k3 have stale entries (aiAsk), k2 a current one (no aiAsk), k4 no entry (aiAsk).
         const list = [waiting('k1'), judged({ key: 'k2' }), waiting('k3'), waiting('k4')];
 
@@ -154,7 +186,14 @@ describe('aiQueue: pure helpers', () => {
         });
 
         test("the 'off' initial state withholds nothing", () => {
-            assert.equal(withholdAnswers(list, Object.freeze({ status: 'off', answers, failedKeys: new Set(), engineDown: false })), null);
+            assert.equal(withholdAnswers(list, Object.freeze({ status: 'off', answers, failedKeys: new Set(), earlyReaskKeys: new Set(),
+                engineDown: false })), null);
+        });
+
+        test('a due key is withheld exactly as a failed key (earlyReaskKeys changes nothing)', () => {
+            const failedOnly = withholdAnswers(list, state({ failedKeys: new Set(['k1']) }));
+            assert.deepEqual(withholdAnswers(list, state({ failedKeys: new Set(['k1']), earlyReaskKeys: new Set(['k1']) })), failedOnly);
+            assert.equal(withholdAnswers(list, state({ earlyReaskKeys: new Set(['k1', 'k3']) })), null);
         });
     });
 });
@@ -218,6 +257,7 @@ function makeQueue({ answers = emptyAiAnswers(), now = T0, cutoff = CUTOFF } = {
     return q;
 }
 
+const makeQueueOutside = makeQueue;
 const gapsOf = asks => asks.slice(1).map((a, i) => (a.at - asks[i].at) / S);
 
 let errors;
@@ -248,6 +288,13 @@ describe('AiQueue', () => {
         q.queue.setEngine(null);
         assert.equal(q.states.length, 0);
         assert.equal(q.clients.length, 0);
+    });
+
+    test('1. the initial state carries an empty, frozen-in earlyReaskKeys', () => {
+        const q = makeQueue();
+        assert.ok(q.state.earlyReaskKeys instanceof Set);
+        assert.equal(q.state.earlyReaskKeys.size, 0);
+        assert.ok(Object.isFrozen(q.state));
     });
 
     test('2. engines: one client per engine; null destroys it and publishes off', () => {
@@ -786,11 +833,11 @@ describe('AiQueue', () => {
         });
     });
 
-    describe('17. a truthful status (D-031)', () => {
+    describe('17. the status follows the latest ask (D-054)', () => {
         const A = item(1, T0 + 5 * MIN);
         const B = item(2, T0 + HOUR);
 
-        test('ok while waiting for a first answer; unavailable while a waiting meeting failed', () => {
+        test("ok while waiting for a first answer; unavailable after A's bad reply; ok at B's verdict while A is still failed", () => {
             const q = makeQueue();
             q.items = [A, B];
             q.queue.setEngine(E1);
@@ -802,29 +849,29 @@ describe('AiQueue', () => {
             q.pump();
             assert.equal(q.client.asks.at(-1).invite.n, 2);
             q.client.answer(VERDICT);
-            assert.equal(q.state.status, 'unavailable', 'A still waits on a failure');
-            q.now = T0 + MIN;
-            q.pump();
-            assert.equal(q.client.asks.at(-1).invite.n, 1);
-            q.client.answer(VERDICT);
-            assert.equal(q.state.status, 'ok');
+            assert.equal(q.state.status, 'ok', "B's verdict clears the line at once");
+            assert.ok(q.state.failedKeys.has(A.key), 'A is still decided by the rules');
         });
 
-        test('a failed meeting past the cutoff no longer shows', () => {
+        test('A alone fails: unavailable until A is past the cutoff, then ok, published once', () => {
             const q = makeQueue();
-            q.items = [A, B];
+            q.items = [A];
             q.queue.setEngine(E1);
             q.pump();
             q.client.answer(failed('bad-reply'));
-            q.now += S;
-            q.pump();
-            q.client.answer(VERDICT);
             assert.equal(q.state.status, 'unavailable');
+            q.client.readyValue = false;
+            q.now = T0 + 15 * MIN;
+            q.pump();
+            assert.equal(q.state.status, 'unavailable', 'A is still waiting at the cutoff');
             const published = q.states.length;
             q.now = T0 + 15 * MIN + 1;
             q.pump();
             assert.equal(q.states.length, published + 1);
             assert.equal(q.state.status, 'ok');
+            q.now += S;
+            q.pump();
+            assert.equal(q.states.length, published + 1);
         });
 
         test('engine down with nothing waiting shows ok; a status-only change keeps the same objects', () => {
@@ -1000,5 +1047,401 @@ describe('AiQueue', () => {
             q.pump();
             assert.equal(q.client.asks.length, 2, 're-asked at once on E2');
         });
+    });
+
+    describe('21. early re-ask after a verdict (D-054)', () => {
+        const A = item(1, T0 + HOUR);
+        const C = item(3, T0 + 2 * HOUR);
+        const B = item(2, T0 + 3 * HOUR);
+        const D = item(4, T0 + 4 * HOUR);
+        const ns = q => q.client.asks.map(a => a.invite.n);
+        // Every published state of every queue made here: earlyReaskKeys ⊆ failedKeys.
+        let queues = [];
+        const makeQueue = (...args) => {
+            const q = makeQueueOutside(...args);
+            queues.push(q);
+            return q;
+        };
+        afterEach(() => {
+            const made = queues;
+            queues = [];
+            for (const q of made) {
+                for (const [i, st] of q.states.entries())
+                    assert.ok([...st.earlyReaskKeys].every(k => st.failedKeys.has(k)), `state ${i}: earlyReaskKeys ⊆ failedKeys`);
+            }
+        });
+
+        test('the published earlyReaskKeys: the due keys, the same Set until its contents change', () => {
+            const q = makeQueue();
+            q.items = [A, C, B];
+            q.queue.setEngine(E1);
+            const empty = q.state.earlyReaskKeys;
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.earlyReaskKeys, empty, 'failures alone grant nothing');
+            q.pump();
+            q.client.answer(VERDICT);
+            const granted = q.state.earlyReaskKeys;
+            assert.deepEqual([...granted].sort(), [A.key, C.key].sort());
+            assert.ok(Object.isFrozen(q.state));
+            q.pump();
+            assert.equal(q.state.earlyReaskKeys, granted, 'sending changes nothing');
+            q.client.answer(failed('bad-reply'));
+            assert.deepEqual([...q.state.earlyReaskKeys], [C.key], "A's own failure spent it");
+            assert.deepEqual([...granted].sort(), [A.key, C.key].sort(), 'a published Set is never mutated');
+            const afterSpend = q.state.earlyReaskKeys;
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.equal(q.state.earlyReaskKeys.size, 0, "C's own verdict removes it");
+            assert.notEqual(q.state.earlyReaskKeys, afterSpend);
+        });
+
+        test("A's bad reply, then B's verdict: the next pump, at the same second, asks A", () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1]);
+            assert.ok(q.client.asks.every(a => a.at === T0));
+        });
+
+        test('soonest first, one at a time: A and C failed, B answered, then A, then C', () => {
+            const q = makeQueue();
+            q.items = [A, C, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            q.now += S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1]);
+            q.now += S;
+            q.pump();
+            assert.equal(q.client.asks.filter(a => a.open).length, 1, 'never two open');
+            assert.deepEqual(ns(q), [1, 3, 2, 1], 'C waits for A to settle');
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1, 3]);
+            assert.equal(q.client.asks.at(-1).at, T0 + 2 * S, 'C is asked right after A settles, not at its 1 min retry');
+        });
+
+        test("the verdict's own key is not granted: after its own verdict and a new failure, B waits its 1 min retry", () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.now = T0 + MIN;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1, 2]);
+            q.client.answer(VERDICT);
+            assert.equal(q.state.failedKeys.has(B.key), false);
+            // A is granted and asked; B's invite then changes and its new ask fails.
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1, 2, 1]);
+            q.client.answer(VERDICT);
+            q.items = [A, item(2, T0 + 3 * HOUR, 'fp-changed')];
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1, 2, 1, 2]);
+            q.client.answer(failed('bad-reply'));
+            const failedAt = q.now;
+            q.now = failedAt + MIN - 1;
+            q.pump();
+            assert.equal(q.client.asks.length, 6, 'B is not due: it waits for its retry');
+            q.now = failedAt + MIN;
+            q.pump();
+            assert.equal(q.client.asks.length, 7);
+        });
+
+        /** A fails (bad-reply, 1 min retry), C answers: A is due. Items A, C, B, D, in start order. */
+        const aDue = () => {
+            const q = makeQueue();
+            q.items = [A, C, B, D];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.deepEqual(ns(q), [1, 3]);
+            return q;
+        };
+
+        test("A's early re-ask fails again: A waits for its doubled retry, whatever other verdicts come", () => {
+            const q = aDue();
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1], 'the early re-ask');
+            q.client.answer(failed('bad-reply'));
+            q.run(T0 + S, T0 + 2 * MIN - S, () => q.client.answer(VERDICT));
+            assert.deepEqual(ns(q), [1, 3, 1, 2, 4], 'B and D answered; A not asked again');
+            q.now = T0 + 2 * MIN;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 2, 4, 1], 'A at its 2 min retry');
+        });
+
+        test("A's own verdict renews it: a new failure of A, then another verdict, grants A again", () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.now = T0 + 2 * MIN;
+            q.items = [A, C, D];
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1]);
+            q.client.answer(VERDICT);
+            q.items = [item(1, T0 + HOUR, 'fp-changed'), C, B, D];
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1, 2]);
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1, 2, 1], "A granted again by B's verdict");
+            assert.equal(q.client.asks.at(-1).at, T0 + 2 * MIN);
+        });
+
+        test('an outage probe of a due A keeps it due: after another verdict, A is still asked early', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer({ type: 'lost' });
+            assert.equal(q.state.engineDown, true);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1]);
+            // Sent while the engine was down: a probe, which says nothing about A.
+            q.client.answer(failed('network'));
+            const Y = item(9, T0 + 20 * MIN);
+            q.items = [Y, A, C, B, D];
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 9]);
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 9, 1], 'A before its 1 min retry');
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S);
+        });
+
+        test('a first lost of a due A keeps it due; a second lost in a row spends it', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer({ type: 'lost' });
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1], 'still due: asked again before its retry');
+            q.client.answer({ type: 'lost' });
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2], 'spent: B is next');
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2, 4], "B's verdict does not grant A again");
+            q.client.answer(VERDICT);
+            q.run(T0 + S, T0 + 2 * MIN - S);
+            assert.equal(q.client.asks.length, 6);
+            q.now = T0 + 2 * MIN;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2, 4, 1], 'A at its retry, doubled by the second lost');
+        });
+
+        test('an engine change clears due and spent marks: on E2, a failure and a verdict grant A again', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.queue.setEngine(E2);
+            q.pump();
+            assert.equal(q.client.engine, E2);
+            assert.deepEqual(ns(q), [1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], "C's E1 answer stands; B is next");
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1], 'A granted on E2');
+        });
+
+        /** A and C fail (bad-reply), B answers: both due. Items A, C, B. */
+        const bothDue = (q = makeQueue()) => {
+            q.items = [A, C, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1], "A's early re-ask is open");
+            return q;
+        };
+
+        test("a rate-limit pause holds C's early re-ask until the pause ends", () => {
+            const q = bothDue();
+            q.client.answer(failed('rate-limited', { retryAfterS: 30 }));
+            q.run(T0 + S, T0 + 30 * S - S);
+            assert.equal(q.client.asks.length, 4, 'nothing during the pause');
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1, 3]);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S, 'C at the end of the pause, before its own 1 min retry');
+        });
+
+        test('an auth pause holds every ask for 30 min, early re-asks included', () => {
+            const q = bothDue();
+            q.client.answer(failed('auth'));
+            q.run(T0 + S, T0 + 30 * MIN - S);
+            assert.equal(q.client.asks.length, 4, 'nothing during the pause');
+            q.now = T0 + 30 * MIN;
+            q.pump();
+            assert.equal(q.client.asks.length, 5);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * MIN);
+        });
+
+        test('the budget refuses a due key: engine down, unavailable, and asked when the budget frees', () => {
+            const q = makeQueue();
+            const done = Array.from({ length: 118 }, (_, i) => item(100 + i, T0 + 5 * HOUR + i * MIN));
+            q.items = done;
+            q.queue.setEngine(E1);
+            for (let i = 0; i < 118; i++) {
+                q.pump();
+                q.client.answer(VERDICT);
+            }
+            q.items = [A, B, ...done];
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.equal(q.state.status, 'ok');
+            q.pump();
+            assert.equal(q.client.asks.length, 120, 'A is due, but the hour is spent');
+            assert.equal(q.state.engineDown, true);
+            assert.equal(q.state.status, 'unavailable');
+            q.run(T0 + S, T0 + HOUR - S);
+            assert.equal(q.client.asks.length, 120);
+            q.now = T0 + HOUR;
+            q.pump();
+            assert.equal(q.client.asks.length, 121);
+            assert.equal(q.client.asks.at(-1).invite.n, 1);
+            assert.equal(q.client.asks.at(-1).at, T0 + HOUR);
+        });
+
+        test('a meeting held by its own retry from before an outage is asked right after the first verdict', () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            // The engine was fine at send: this failure counts against A (1 min retry).
+            q.client.answer(failed('network'));
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], 'the probe at the end of the pause is B; A is held by its retry');
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1]);
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S, 'A at once, not at its 1 min retry');
+        });
+
+        test('an engine change while A is due clears the mark: on E2, A is not spent by its first failure', () => {
+            const q = aDue();
+            assert.deepEqual([...q.state.earlyReaskKeys], [A.key]);
+            q.queue.setEngine(E2);
+            assert.equal(q.state.earlyReaskKeys.size, 0, 'nothing is due on E2');
+            q.pump();
+            assert.equal(q.client.engine, E2);
+            assert.deepEqual(ns(q), [1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], "C's E1 answer stands; B is next");
+            q.client.answer(VERDICT);
+            assert.deepEqual([...q.state.earlyReaskKeys], [A.key], "B's verdict grants A on E2");
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1], 'A is asked early on E2');
+        });
+
+        test('an engine change after a failed ask: the status reads ok at once (nothing has failed on E2)', () => {
+            const q = makeQueue();
+            q.items = [A, B];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.status, 'unavailable');
+            q.queue.setEngine(E2);
+            assert.equal(q.state.status, 'ok');
+            assert.equal(q.states.at(-1).status, 'ok');
+        });
+
+        test('a change of earlyReaskKeys alone publishes: C spends its re-ask while nothing else moves', () => {
+            const q = bothDue();
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.state.status, 'unavailable');
+            assert.deepEqual([...q.state.earlyReaskKeys], [C.key]);
+            const before = q.state;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 2, 1, 3]);
+            const published = q.states.length;
+            q.client.answer(failed('bad-reply'));
+            assert.equal(q.states.length, published + 1, 'one publication');
+            const after = q.states.at(-1);
+            assert.equal(after.earlyReaskKeys.size, 0);
+            assert.equal(after.status, before.status);
+            assert.equal(after.failedKeys, before.failedKeys);
+            assert.equal(after.answers, before.answers);
+            assert.equal(after.engineDown, before.engineDown);
+        });
+
+        test('a failed meeting waits for its retry while no verdict has come', () => {
+            const q = makeQueue();
+            q.items = [A];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.run(T0 + S, T0 + MIN - S);
+            assert.equal(q.client.asks.length, 1);
+            q.now = T0 + MIN;
+            q.pump();
+            assert.equal(q.client.asks.length, 2);
+        });
+    });
+
+    describe('22. the 2026-12-20 replay (D-054)', () => {
+        for (const code of ENGINE_REPLIED_CODES) {
+            test(`three unreachable failures, the engine returns, ${code}, then a verdict: ok at once, all answered within 5 min`, () => {
+                const q = makeQueue();
+                const meetings = [1, 2, 3, 4, 5].map(i => item(i, T0 + i * HOUR));
+                q.items = meetings;
+                q.queue.setEngine(E1);
+                const outcomes = [failed('network'), failed('network'), failed('network'), failed(code)];
+                let statusAtVerdict = null;
+                q.run(T0, T0 + 15 * MIN, a => {
+                    const i = q.client.asks.indexOf(a);
+                    q.client.answer(outcomes[i] ?? VERDICT);
+                    if (i === 4)
+                        statusAtVerdict = q.state.status;
+                });
+                const asks = q.client.asks;
+                const R = asks[3].at;
+                assert.deepEqual(asks.slice(0, 3).map(a => a.invite.n), [1, 2, 1], 'the outage probes');
+                assert.equal(asks[3].invite.n, 1, `the first ask after the return gets ${code}`);
+                assert.equal(asks[4].invite.n, 2, 'the next gets a verdict');
+                assert.equal(statusAtVerdict, 'ok', 'the line is gone at that settle');
+                assert.equal(asks[5].invite.n, 1, `the ${code} meeting is the next ask`);
+                assert.ok(asks[5].at - asks[4].at <= S, 'right after the verdict, not at its retry');
+                for (const m of meetings)
+                    assert.ok(Object.hasOwn(q.state.answers, m.key), m.key);
+                assert.equal(asks.length, 9, 'one ask per meeting after the verdict');
+                assert.ok(asks.at(-1).at - R < 5 * MIN, `all answered by R + ${(asks.at(-1).at - R) / S} s`);
+                assert.equal(q.state.failedKeys.size, 0);
+                assert.equal(q.state.status, 'ok');
+            });
+        }
     });
 });

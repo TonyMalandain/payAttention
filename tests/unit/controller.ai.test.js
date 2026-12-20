@@ -272,7 +272,7 @@ describe('controller AI: stored answers and re-asking', () => {
         assert.equal(rowOf(v, KEY).isMust, true);
         assert.equal(rowOf(v, KEY).reason.startsWith('Why: '), true);
         assert.equal(rowOf(v, BKEY).reason, 'AI: board prep');
-        assert.equal(v.menu.aiStatus, AI_UNAVAILABLE_TEXT);
+        assert.equal(v.menu.aiStatus, null, "B's verdict cleared the line (D-054); MEETING stays withheld");
     });
 
     test('12. overrides and silent-by-fact meetings are never sent', () => {
@@ -321,8 +321,8 @@ describe('controller AI: stored answers and re-asking', () => {
     });
 });
 
-describe('controller AI: the truthful line and recovery (D-031)', () => {
-    test('14. the line shows only while a waiting meeting is decided by the rules because of a failure', () => {
+describe('controller AI: the truthful line and recovery (D-054)', () => {
+    test('14. the line follows the latest ask; one verdict clears it (D-054)', () => {
         const SNAP2 = snapshot([MEETING, LATER], [WORK]);
         const start = T0 - 3 * HOUR;
         const toLatersVerdict = h => {
@@ -335,16 +335,28 @@ describe('controller AI: the truthful line and recovery (D-031)', () => {
             h.aiTick(start + S);
             assert.equal(openAsks(h).length, 1);
             h.client.answer(verdict('ignore', 'later'));
-            assert.equal(h.at(start + S).menu.aiStatus, AI_UNAVAILABLE_TEXT, 'MEETING still waits on a failure');
+            const v = h.at(start + S);
+            assert.equal(v.menu.aiStatus, null, "LATER's verdict clears the line; MEETING's own failure does not hold it on");
+            assert.equal(rowOf(v, KEY).reason.startsWith('AI:'), false, 'MEETING is still decided by the rules');
         };
 
         let h = setup({ settings: AI });
         toLatersVerdict(h);
-        h.at(start + MIN);
+        // The early re-ask: MEETING at the same second, not after its 1 min retry.
+        h.aiTick(start + S);
+        assert.equal(allAsks(h).length, 3);
+        assert.equal(openAsks(h)[0].invite.title, 'Client review');
+        assert.equal(h.at(start + S).menu.aiStatus, null);
+        h.client.answer(failed('bad-reply'));
+        assert.equal(h.at(start + S).menu.aiStatus, AI_UNAVAILABLE_TEXT, "MEETING's bad reply is the latest ask");
+        // Its early re-ask is spent: it waits for its retry, doubled to 2 min, and the line stays until a verdict.
         h.aiTick(start + MIN);
-        assert.equal(openAsks(h).length, 1);
+        assert.equal(allAsks(h).length, 3);
+        assert.equal(h.at(start + 2 * MIN).menu.aiStatus, AI_UNAVAILABLE_TEXT);
+        h.aiTick(start + S + 2 * MIN);
+        assert.equal(allAsks(h).length, 4);
         h.client.answer(verdict('must', 'client call'));
-        assert.equal(h.at(start + MIN).menu.aiStatus, null);
+        assert.equal(h.at(start + S + 2 * MIN).menu.aiStatus, null);
 
         h = setup({ settings: AI });
         toLatersVerdict(h);
@@ -355,8 +367,8 @@ describe('controller AI: the truthful line and recovery (D-031)', () => {
             h.aiTick(t);
         }
         const after = h.at(T0 + 10 * MIN + 31 * S).menu.aiStatus;
-        // Each render shows the status of the pump before it; the first pump after T0 + 10 min is at + 30 s.
-        assert.ok(shown.every(([, s]) => s === AI_UNAVAILABLE_TEXT));
+        // MEETING is due its early re-ask but waits because the client is not ready; the latest ask got a verdict: no line throughout.
+        assert.ok(shown.every(([, s]) => s === null), JSON.stringify(shown.filter(([, s]) => s !== null)));
         assert.equal(after, null);
         assert.equal(allAsks(h).length, 2, 'no outcome in between');
     });

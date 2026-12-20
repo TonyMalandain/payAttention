@@ -209,7 +209,7 @@ Spec: `docs/prd/meeting-guardian.md`, "Addendum 2026-12-20 — AI mode across mo
   - **Contract changes for the architect:** the helper gains a second request to the engine (the models list), and the ask changes (`interfaces.md` §6.7, §6.8, and the §6.5 outcome table for the new failure). The ADR-0010 note "recovery probes are real asks, not a models request" was about health checks, and still holds. The models list here is setup, not a probe. The senior engineer flags any contract change, and the architect amends `interfaces.md`.
   - **Done when:** the PRD part A "Done when", including the README line. Then the owner empties the Model field once and checks with a thinking model loaded.
 
-- **PG-23 — One failed answer no longer hides a working engine (size set by the senior engineer).** R-24, refines R-18; D-054 (replaces D-031, keeps its 5-minute recovery); PRD part B.
+- **PG-23 — One failed answer no longer hides a working engine (M; plan `docs/plans/PG-23.md`).** **BUILT 2026-12-20**, accepted in review round 2 (216dd07); closes after the owner's real-session check (the keyring daemon is missing on the build machine, so `npm run smoke` and 5 helper suites did not run there). R-24, refines R-18; D-054 (replaces D-031, keeps its 5-minute recovery); PRD part B.
   - **What changes for the owner:**
     - the menu line shows only while the engine's latest ask failed, or no ask can be made, with an upcoming meeting waiting. It is gone at the next refresh after any AI verdict;
     - meetings waiting after a failed ask are asked next, as soon as the engine gives a verdict, instead of waiting out their own 1 to 30 minute retry.
