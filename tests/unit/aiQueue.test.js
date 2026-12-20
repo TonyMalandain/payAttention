@@ -1026,6 +1026,7 @@ describe('AiQueue', () => {
         const A = item(1, T0 + HOUR);
         const C = item(3, T0 + 2 * HOUR);
         const B = item(2, T0 + 3 * HOUR);
+        const D = item(4, T0 + 4 * HOUR);
         const ns = q => q.client.asks.map(a => a.invite.n);
 
         test("A's bad reply, then B's verdict: the next pump, at the same second, asks A", () => {
@@ -1095,6 +1096,108 @@ describe('AiQueue', () => {
             q.now = failedAt + MIN;
             q.pump();
             assert.equal(q.client.asks.length, 7);
+        });
+
+        /** A fails (bad-reply, 1 min retry), C answers: A is due. Items A, C, B, D, in start order. */
+        const aDue = () => {
+            const q = makeQueue();
+            q.items = [A, C, B, D];
+            q.queue.setEngine(E1);
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            q.client.answer(VERDICT);
+            assert.deepEqual(ns(q), [1, 3]);
+            return q;
+        };
+
+        test("A's early re-ask fails again: A waits for its doubled retry, whatever other verdicts come", () => {
+            const q = aDue();
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1], 'the early re-ask');
+            q.client.answer(failed('bad-reply'));
+            q.run(T0 + S, T0 + 2 * MIN - S, () => q.client.answer(VERDICT));
+            assert.deepEqual(ns(q), [1, 3, 1, 2, 4], 'B and D answered; A not asked again');
+            q.now = T0 + 2 * MIN;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 2, 4, 1], 'A at its 2 min retry');
+        });
+
+        test("A's own verdict renews it: a new failure of A, then another verdict, grants A again", () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.now = T0 + 2 * MIN;
+            q.items = [A, C, D];
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1]);
+            q.client.answer(VERDICT);
+            q.items = [item(1, T0 + HOUR, 'fp-changed'), C, B, D];
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1, 2]);
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 1, 2, 1], "A granted again by B's verdict");
+            assert.equal(q.client.asks.at(-1).at, T0 + 2 * MIN);
+        });
+
+        test('an outage probe of a due A keeps it due: after another verdict, A is still asked early', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer({ type: 'lost' });
+            assert.equal(q.state.engineDown, true);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1]);
+            // Sent while the engine was down: a probe, which says nothing about A.
+            q.client.answer(failed('network'));
+            const Y = item(9, T0 + 20 * MIN);
+            q.items = [Y, A, C, B, D];
+            q.now = T0 + 30 * S;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 9]);
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 9, 1], 'A before its 1 min retry');
+            assert.equal(q.client.asks.at(-1).at, T0 + 30 * S);
+        });
+
+        test('a first lost of a due A keeps it due; a second lost in a row spends it', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer({ type: 'lost' });
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1], 'still due: asked again before its retry');
+            q.client.answer({ type: 'lost' });
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2], 'spent: B is next');
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2, 4], "B's verdict does not grant A again");
+            q.client.answer(VERDICT);
+            q.run(T0 + S, T0 + 2 * MIN - S);
+            assert.equal(q.client.asks.length, 6);
+            q.now = T0 + 2 * MIN;
+            q.pump();
+            assert.deepEqual(ns(q), [1, 3, 1, 1, 2, 4, 1], 'A at its retry, doubled by the second lost');
+        });
+
+        test('an engine change clears due and spent marks: on E2, a failure and a verdict grant A again', () => {
+            const q = aDue();
+            q.pump();
+            q.client.answer(failed('bad-reply'));
+            q.queue.setEngine(E2);
+            q.pump();
+            assert.equal(q.client.engine, E2);
+            assert.deepEqual(ns(q), [1]);
+            q.client.answer(failed('bad-reply'));
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2], "C's E1 answer stands; B is next");
+            q.client.answer(VERDICT);
+            q.pump();
+            assert.deepEqual(ns(q), [1, 2, 1], 'A granted on E2');
         });
 
         test('a failed meeting waits for its retry while no verdict has come', () => {

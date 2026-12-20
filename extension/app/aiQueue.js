@@ -205,8 +205,12 @@ export class AiQueue {
         this._lostStreak = new Map();
         this._failedKeys = new Set();
         this._failedKeysChanged = false;
-        /** §6.5 "early re-ask": failed keys picked without waiting for their retry, granted by another key's verdict. */
+        /**
+         * §6.5 "early re-ask", two disjoint sets: due keys are picked without waiting for their retry;
+         * spent keys used theirs, and get no other until their own verdict.
+         */
         this._earlyReaskDue = new Set();
+        this._earlyReaskSpent = new Set();
         this._engineDown = false;
         /** §6.5 "latest ask failed": the most recent settled ask ended in anything but a verdict. */
         this._latestAskFailed = false;
@@ -248,6 +252,7 @@ export class AiQueue {
         this._retry.clear();
         this._lostStreak.clear();
         this._earlyReaskDue.clear();
+        this._earlyReaskSpent.clear();
         if (this._failedKeys.size > 0) {
             this._failedKeys.clear();
             this._failedKeysChanged = true;
@@ -385,8 +390,11 @@ export class AiQueue {
             this._enginePauseMs = null;
             // After the key's own removal, so a verdict never grants its own key.
             this._earlyReaskDue.delete(token.key);
-            for (const k of this._failedKeys)
-                this._earlyReaskDue.add(k);
+            this._earlyReaskSpent.delete(token.key);
+            for (const k of this._failedKeys) {
+                if (!this._earlyReaskSpent.has(k))
+                    this._earlyReaskDue.add(k);
+            }
             return;
         }
         this._latestAskFailed = true;
@@ -439,9 +447,12 @@ export class AiQueue {
         }
     }
 
+    /** Also the one place a due early re-ask becomes spent (§6.5). */
     _advanceRetry(key, now) {
         const w = nextAskRetryMs(this._retry.get(key)?.waitMs ?? null);
         this._retry.set(key, { waitMs: w, retryAt: now + w });
+        if (this._earlyReaskDue.delete(key))
+            this._earlyReaskSpent.add(key);
     }
 
     _addFailed(key) {
