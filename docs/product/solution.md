@@ -181,8 +181,8 @@ Environment requirements come first.
 - **State:** intended
 - **Evidence:** none
 
-### R-24 — The AI warning clears itself when the engine answers again
-- **Serves:** warnings that stay on when nothing is wrong are the ones the owner "learned to ignore" (problem.md). A warning that says the AI is down after it has come back is exactly that.
+### R-24 — One failed answer does not hide a working engine
+- **Serves:** warnings that stay on when nothing is wrong are the ones the owner "learned to ignore" (problem.md). A warning that says the AI is unavailable while the engine is answering, because one earlier answer could not be used, is exactly that.
 - **Who it serves:** Calendar owner.
 - **What they get:** "AI unavailable — using rules" shows only while the engine's latest ask has failed. It is gone as soon as the engine gives an AI verdict, and the meetings that failed are asked again right away, without the owner doing anything (D-054).
 - **State:** intended

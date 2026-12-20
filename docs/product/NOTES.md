@@ -757,3 +757,10 @@ Append only. Newest at the bottom.
 - **Why:** the owner's words were "use the default model available" and "use the first listed model".
 - **Source:** owner, relayed by the coordinator, 2026-12-20.
 - **Touches:** decisions.md D-052, solution.md R-23, PRD addendum part A, BACKLOG PG-22
+
+## 2026-12-20 — PG-23 requalified: per-answer failures, not outage recovery
+- **Kind:** decision
+- **Profiles:** Calendar owner
+- **Fact:** PG-23 and D-054 concern an engine that is reachable but some of whose answers fail. Under D-031 one such failure kept "AI unavailable" on for up to 30 minutes. Outage recovery (D-031) already worked and is kept unchanged. On the owner's desktop, which still runs the install from before PG-10, the stuck line came from `bad-reply` at 15:01 and 15:52, after the `network` failures of the outage.
+- **Source:** owner and coordinator, 2026-12-20, from the journal and the installed copy.
+- **Touches:** decisions.md D-054, solution.md R-24, PRD part B, BACKLOG PG-23
